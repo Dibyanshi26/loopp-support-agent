@@ -420,12 +420,23 @@ Deploy early (a skeleton on Wednesday at the latest) so deployment surprises don
 - Open questions:
 ```
 
-These two files are also the raw material for the README's "trade-offs" section and for interview prep.
+**`docs/DEBUG.md`** (append whenever a real bug is hit and fixed — not every trivial typo, but
+anything that took real investigation):
+```
+## <date> — <short title>
+- Issue:
+- Symptom / how it showed up:
+- Root cause:
+- Fix:
+- Prevention / what we'd do differently:
+```
+
+These three files are also the raw material for the README's "trade-offs" section and for interview prep.
 
 ---
 
 ## 12. Session start checklist (do this every time a new session starts)
-1. Read this file, `docs/DECISIONS.md` and `docs/LEARNING_LOG.md`.
+1. Read this file, `docs/DECISIONS.md`, `docs/LEARNING_LOG.md` and `docs/DEBUG.md`.
 2. Check today's date against §9; tell me where we stand (on track, ahead or behind).
 3. Summarize in 3–5 lines what was done last time and what's next.
 4. Ask if I'm ready to continue, then follow the teaching loop (§0.2).
