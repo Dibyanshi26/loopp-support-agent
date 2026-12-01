@@ -28,3 +28,13 @@
   - `backend/app/main.py` (FastAPI app, CORS middleware, `GET /health`)
 - Interview Qs + my answers: see above (Docker question carried over from Phase 0 decisions).
 - Open questions: none new.
+
+## 2026-12-01 — Phase 0: frontend scaffold (Phase 0 complete)
+- Concepts learned:
+  - `create-next-app`'s `--src-dir` flag nests routes under `src/app/` instead of a top-level `app/` — picked the no-`src/` layout to match CLAUDE.md §4's planned structure (`frontend/app/`, `frontend/components/`, `frontend/lib/` all siblings at the frontend root).
+  - Next.js 16 regenerates an `AGENTS.md` file at dev-server startup independent of the scaffold-time CLI flag — it's gated by `agentRules` in `next.config.ts`, not just a one-time generation choice. Set `agentRules: false` to stop it, since `CLAUDE.md` already serves that purpose for the whole repo and a second, competing agent-instructions file inside `frontend/` would be confusing.
+- What was built (files): `frontend/` — Next.js 16.4 (Turbopack), React 19.3, TypeScript, Tailwind 4.3, App Router, ESLint. Verified `pnpm dev` serves `200` on `http://localhost:3000`.
+- Interview Qs + my answers:
+  - Q: Why deploy the frontend and backend separately (Vercel + Railway) instead of one host? A: They have different hosting needs — Vercel is optimized for static/SSR Next.js builds with edge caching, while the backend needs a long-lived container for WebSocket/SSE connections, which Vercel's own serverless functions can't hold open. Separate deploys also mean each can scale, restart, and fail independently.
+- Open questions: none new.
+- **Phase 0 complete**: repo created, decisions D1–D6 logged, `.env.example` + `docker-compose.yml` verified (healthy DB, pgvector working), backend `/health` verified, frontend dev server verified.
