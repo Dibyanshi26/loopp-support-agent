@@ -11,7 +11,20 @@
   - `.gitignore`, `README.md` (stub)
   - `docs/DECISIONS.md` (D1, D2, D-FE, D3, D3b, D4, D5, D6)
   - `docs/LEARNING_LOG.md` (this file)
-- Interview Qs + my answers: (to be filled in as we build the actual Phase 0 code — docker-compose, FastAPI `/health`, Next.js scaffold — since those give something concrete to be questioned on)
+- Interview Qs + my answers:
+  - Q: Why Docker for local Postgres instead of installing it directly? A: `pgvector` is a C extension that must be compiled against a specific Postgres build — a bare-metal install risks a version mismatch with what Neon runs in prod ("works on my machine, breaks in prod"). The `pgvector/pgvector:pg17` image ships Postgres 17 + pgvector prebuilt and tested, matches Neon's supported version, avoids fighting over port 5432 with any other local Postgres service, and leaves zero trace on the system when torn down (`docker compose down -v`).
 - Open questions:
   - Revisit D3 if Anthropic account access comes back before submission — would a real second LLM vendor be worth adding given remaining time?
   - Need to verify current OpenAI model IDs and pricing before hardcoding anything into config (not done from memory, per CLAUDE.md §0.3).
+
+## 2026-12-01 — Phase 0: backend skeleton
+- Concepts learned:
+  - `uv init --app` defaults to a `src/<name>/` package layout meant for publishable libraries — had to strip that out and hand-build a flat `app/` package to match the repo layout in CLAUDE.md §4, since this backend is a deployed service, not a distributed package. Setting `[tool.uv] package = false` tells uv not to try to build/install this as an installable package (no `build-system` table needed).
+  - `pydantic-settings` reads typed config straight from environment variables (and optionally an `.env` file) into a validated `Settings` object — this is what CLAUDE.md §8 means by "everything tunable lives in config/env, not scattered literals": one object, one place, type-checked at startup instead of `os.getenv()` calls scattered through the codebase.
+  - CORS middleware is what allows the browser-based Next.js frontend (running on `localhost:3000`) to call this API (running on `localhost:8000`) at all — browsers block cross-origin requests by default unless the server explicitly allows the origin.
+- What was built (files):
+  - `backend/pyproject.toml` (uv-managed, `fastapi`, `uvicorn[standard]`, `pydantic-settings` as runtime deps; `ruff`, `pytest`, `pytest-asyncio`, `httpx` as dev deps)
+  - `backend/app/config.py` (typed `Settings`, reads from repo-root `.env`)
+  - `backend/app/main.py` (FastAPI app, CORS middleware, `GET /health`)
+- Interview Qs + my answers: see above (Docker question carried over from Phase 0 decisions).
+- Open questions: none new.
