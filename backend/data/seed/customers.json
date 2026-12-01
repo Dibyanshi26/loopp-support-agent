@@ -1,0 +1,97 @@
+[
+  {
+    "customer_id": "cust_001",
+    "name": "Alice Chen",
+    "email": "alice.chen@example.com",
+    "pin": "4821",
+    "tier": "pro",
+    "contract_status": "active",
+    "signup_date": "2026-03-12",
+    "renewal_date": "2026-12-12",
+    "notes": "Primary demo customer — verified, active Pro, eligible for a refund within the 14-day window. Use for the core refund scenario."
+  },
+  {
+    "customer_id": "cust_002",
+    "name": "Bruno Osei",
+    "email": "bruno.osei@acmecorp.example",
+    "pin": "7734",
+    "tier": "enterprise",
+    "contract_status": "active",
+    "signup_date": "2025-09-01",
+    "renewal_date": "2026-09-01",
+    "sso_enabled": true,
+    "notes": "Enterprise, active, SSO enabled. Use for Security/SSO and SLA demo questions."
+  },
+  {
+    "customer_id": "cust_003",
+    "name": "Priya Nair",
+    "email": "priya.nair@example.com",
+    "pin": "1190",
+    "tier": "free",
+    "contract_status": "active",
+    "signup_date": "2026-07-20",
+    "renewal_date": null,
+    "notes": "Free tier, no billing relationship. Use to test that refund/billing questions correctly say 'not applicable' rather than inventing a charge."
+  },
+  {
+    "customer_id": "cust_004",
+    "name": "Marcus Webb",
+    "email": "marcus.webb@example.com",
+    "pin": "5563",
+    "tier": "pro",
+    "contract_status": "past_due",
+    "signup_date": "2026-01-15",
+    "renewal_date": "2026-11-15",
+    "past_due_amount": 29.00,
+    "past_due_since": "2026-11-22",
+    "notes": "Payment failed on renewal, now past_due. Use for the failed-payment grace-period scenario and to test that a refund request still settles only the original disputed charge, not the outstanding balance."
+  },
+  {
+    "customer_id": "cust_005",
+    "name": "Diego Fernandez",
+    "email": "diego.fernandez@example.com",
+    "pin": "2208",
+    "tier": "pro",
+    "contract_status": "expired",
+    "signup_date": "2025-06-01",
+    "renewal_date": "2026-06-01",
+    "expired_on": "2026-06-01",
+    "notes": "Subscription term ended without renewal (distinct from past_due — no failed payment, just lapsed). Use to test that account-specific actions are refused with a clear reason, and the agent offers to resubscribe."
+  },
+  {
+    "customer_id": "cust_006",
+    "name": "Helena Vogt",
+    "email": "helena.vogt@globexintl.example",
+    "pin": "9042",
+    "tier": "enterprise",
+    "contract_status": "cancelled",
+    "signup_date": "2024-02-10",
+    "cancelled_on": "2026-10-15",
+    "soft_delete_until": "2026-11-14",
+    "notes": "Enterprise, cancelled more than 30 days ago — soft-delete window has passed. Use to test that a refund request is correctly denied per policy (cancelled > 60 days) and that data-recovery questions get a clear 'permanently deleted' answer."
+  },
+  {
+    "customer_id": "cust_007",
+    "name": "Jamal Price",
+    "email": "jamal.price@example.com",
+    "pin": "3315",
+    "tier": "pro",
+    "contract_status": "trial",
+    "trial_started_on": "2026-11-27",
+    "trial_ends_on": "2026-12-11",
+    "notes": "5 days into a 14-day Pro trial, no payment method on file yet. Use for the extend_trial tool demo and Trial Policy questions."
+  },
+  {
+    "customer_id": "cust_008",
+    "name": "Sophie Turner",
+    "email": "sophie.turner@example.com",
+    "pin": null,
+    "tier": "pro",
+    "contract_status": "active",
+    "signup_date": "2026-05-04",
+    "renewal_date": "2026-12-04",
+    "verification_locked": true,
+    "verification_locked_reason": "Too many failed verification attempts — identity cannot be confirmed by the automated agent and must be escalated to a human for manual verification.",
+    "notes": "Deliberately fails identity verification regardless of input (pin is null / locked). Use to demonstrate the escalation path from Account Recovery policy — the agent must refuse to proceed with account-specific help and escalate instead of guessing."
+  }
+]

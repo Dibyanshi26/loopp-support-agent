@@ -38,3 +38,16 @@
   - Q: Why deploy the frontend and backend separately (Vercel + Railway) instead of one host? A: They have different hosting needs — Vercel is optimized for static/SSR Next.js builds with edge caching, while the backend needs a long-lived container for WebSocket/SSE connections, which Vercel's own serverless functions can't hold open. Separate deploys also mean each can scale, restart, and fail independently.
 - Open questions: none new.
 - **Phase 0 complete**: repo created, decisions D1–D6 logged, `.env.example` + `docker-compose.yml` verified (healthy DB, pgvector working), backend `/health` verified, frontend dev server verified.
+
+## 2026-12-01 — Phase 1: knowledge base and mock data
+- Concepts learned:
+  - RAG (retrieval-augmented generation) needs the agent to answer from *real retrieved text*, not general knowledge — since Nimbus Cloud is fictional (per D6), that source text has to be deliberately authored, not found. The KB docs aren't config or boilerplate; they're the actual "ground truth" the agent is graded against.
+  - Deliberate corpus edge cases are what make retrieval and guardrails testable at all: a document that differs by tier (forces correct tier-specific retrieval, not just topic-matching), a superseded older version of a doc (tests that ingestion/retrieval prefers current over outdated), and a topic with zero coverage (on-premise/self-hosted deployment — tests that the agent escalates instead of inventing an answer).
+  - Mock customer identity fields should include a deliberately unverifiable record (`cust_008`, PIN is `null`/locked) — this is what will later prove the agent actually enforces "must verify identity before account actions" as a hard gate, not just a prompt suggestion.
+- What was built (files):
+  - `backend/data/kb/` — 18 Markdown policy/guide docs for Nimbus Cloud, each with YAML frontmatter (`title`, `doc_type`, `tiers`, `effective_date`, `version`, `status`), cross-linked to each other, with clean heading structure and tables for tier-specific data (chosen deliberately — Phase 2's chunker will need to decide how to handle headings/tables without splitting them awkwardly).
+  - `backend/data/seed/customers.json` — 8 mock customers covering: Pro/active (verified), Enterprise/active (SSO), Free, Pro/past_due, Pro/expired, Enterprise/cancelled (soft-delete window passed), Pro/trial, and one with identity verification permanently locked.
+- Interview Qs + my answers:
+  - Q: How did you make sure your eval and demo data cover the failure paths, not just the happy path? A: Each mock customer maps to a specific policy edge case — past_due blocks a clean refund, cancelled-over-60-days blocks it entirely, the locked customer forces an escalation instead of an answer, and the superseded doc tests that retrieval doesn't surface outdated policy. The data was designed backward from "what should fail and why," not just "what should succeed."
+- Open questions:
+  - Exact chunking strategy (fixed/recursive/structure-aware, size, overlap) is Phase 2 — these docs were written with clear heading hierarchy and tables specifically so that choice has real structure to work with.
