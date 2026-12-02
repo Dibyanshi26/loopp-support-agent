@@ -67,3 +67,24 @@
   - Q: What happens with tables or lists split across chunks? A: They mostly don't get split — structure-aware chunking keeps each `##` section (where our tables live) as one chunk as long as it's under the token cap, which held true for every doc here (max chunk was 172 tokens, well under the 500 cap). If a section with a table ever exceeded the cap, the paragraph-boundary fallback could still cut inside a table, since it splits on blank lines, not table boundaries — a known limitation, not yet handled.
 - Open questions:
   - How exactly will Phase 3 filter out superseded/wrong-tier chunks — before the vector search (SQL `WHERE`) or by re-ranking after? To be decided in Phase 3.
+
+## 2026-12-02 — Phase 3: retrieval, grounding, escalation
+- Concepts learned:
+  - Bi-encoder (Phase 2's embeddings) vs cross-encoder (a true reranker): a bi-encoder embeds the query and each chunk *independently*, so it can only judge general topical closeness; a cross-encoder feeds the query and one candidate *together*, so it can judge fine-grained relevance — but can't be precomputed, which is why reranking is always a second pass over a small shortlist, never the whole corpus.
+  - Metadata filtering (status/tier) has to happen *before* ranking, not after — this is what actually fixes the superseded-doc problem found in Phase 2, not a better similarity metric.
+  - A similarity threshold has a real precision limit: calibrated empirically against our own corpus and found two genuinely different cases (a colloquial in-scope question at 0.447, an out-of-scope-but-adjacent question at 0.431) sitting too close together for any single cutoff to separate. The fix isn't a cleverer threshold — it's accepting the cheap filter only catches the clear-cut cases, and deferring the fine distinction to a check that looks at the actual drafted answer (groundedness/sufficiency), not just the query.
+  - "Grounded" and "sufficient" are different properties of an answer: an honest "the policy doesn't cover this" is fully grounded (no invented claims) but not sufficient (doesn't resolve the customer's question) — both need to hold for an answer to go out, otherwise escalate.
+  - Newer reasoning-capable models can consume a *variable* number of reasoning tokens from the same budget as the visible output — confirmed directly via `usage.completion_tokens_details`, not assumed. `reasoning_effort="none"` was the fix for mechanical, non-deliberative tasks (reranking, groundedness checks) — see `docs/DEBUG.md`.
+- What was built (files):
+  - `app/llm/client.py` — minimal shared chat/embed wrapper plus a `parse_json_response()` helper that strips markdown fences before parsing (models don't reliably return bare JSON even when asked to)
+  - `app/rag/retrieve.py` — hybrid search (vector + full-text) fused via Reciprocal Rank Fusion, filtered to `status='current'` and the customer's tier
+  - `app/rag/rerank.py` — LLM-as-reranker (small model, `reasoning_effort="none"`)
+  - `app/rag/answer.py` — drafts a tier-aware answer with citations
+  - `app/rag/verify.py` — groundedness + sufficiency check
+  - `app/guardrails/scope.py` — cheap similarity pre-filter (threshold 0.40, empirically calibrated)
+  - `app/rag/pipeline.py` — orchestrates the full flow; `scripts/demo_rag.py` proves all 4 required scenarios
+  - Verified current OpenAI chat model IDs live (`gpt-6.2-sol` for large/reasoning, `gpt-6-luna` for small/cheap) rather than from memory — lineup had moved on substantially since training data
+- Interview Qs + my answers:
+  - Q: How did you pick your confidence thresholds, and what are the false-positive/false-negative costs of escalation? A: Calibrated the similarity pre-filter empirically against four representative query types rather than guessing a number. The two-layer design (cheap filter + groundedness/sufficiency check) exists because a false negative (confidently answering wrong or incomplete) is worse for a support agent than a false positive (escalating something a human could've answered) — so the system is deliberately biased toward escalating when in doubt, at the cost of occasionally escalating answers that were actually fine.
+- Open questions:
+  - Groundedness/sufficiency verdicts showed observed run-to-run variance on borderline-completeness answers (same query, same tier, different verdict across runs) — a real characteristic of LLM-based judgment. Phase 7's resilience work could revisit this (e.g. a second opinion on ambiguous verdicts) if time allows; not fixed now, logged as a known trade-off in `docs/DECISIONS.md` (D9).

@@ -63,3 +63,27 @@
 - Decision: Nimbus Cloud
 - Why: generic enough to support realistic policy docs (billing, SLAs, API limits, tiered plans) without resembling any real company. Separately confirmed that naming the GitHub repo itself after Loopp (`loopp-support-agent`) is not in conflict with this — the repo name is just submission metadata, while the in-app persona (Nimbus Cloud) is what avoids impersonating Loopp.
 - Trade-offs accepted / what we'd revisit: none.
+
+## D7: Chunking strategy  (2026-12-02, Phase 2)
+- Question: How should the 18 KB docs be split into embeddable chunks?
+- Options considered: (A) Fixed-size windows, ignoring structure (B) Recursive character/paragraph splitting (C) Structure-aware — split along the docs' own Markdown `##` headings, with a recursive paragraph-split fallback only if a section exceeds the token cap (D) Semantic (model-detected) boundaries
+- My initial instinct: proposed (C) directly, given the docs were deliberately written with clean headings/tables for this
+- Decision: Option (C), with 500-token cap per chunk, ~50-token overlap on fallback splits, and a contextual header (`"{title} > {section_heading}"`) prepended before embedding
+- Why: keeps each chunk topically coherent and never splits a table mid-row (verified directly — the `refund-policy` tier-comparison table came through as one intact chunk). Fixed-size would have risked cutting that exact table in half.
+- Trade-offs accepted / what we'd revisit: the recursive fallback splits on paragraph (blank-line) boundaries, which could still cut inside an oversized table if one ever existed — not yet handled, acceptable at our current corpus size (max chunk was 172 tokens, well under the 500 cap, so the fallback never even triggered).
+
+## D8: Reranker choice  (2026-12-02, Phase 3)
+- Question: After metadata-filtered hybrid retrieval, how do we re-score the shortlist by actual relevance?
+- Options considered: (A) Hosted reranker (Cohere Rerank) — a true cross-encoder API (B) Local cross-encoder model (e.g. sentence-transformers), self-hosted (C) LLM-as-reranker — reuse the existing OpenAI small model to score the shortlist
+- My initial instinct: leaned toward (A) over (B) if Cohere credits existed, citing Railway deploy-image weight as the reason to avoid (B); user did not have confirmed Cohere credits
+- Decision: Option (C), LLM-as-reranker, using `gpt-6-luna` with `reasoning_effort="none"`
+- Why: zero new external dependency or API key (vs A), zero deployment weight added to the Railway image (vs B — `sentence-transformers`/`torch` would add hundreds of MB), and at our corpus scale (92 chunks, ~15-candidate shortlists) the accuracy gap versus a dedicated reranker is unlikely to matter, especially since metadata filtering already resolves the dominant correctness problem (superseded-doc ranking).
+- Trade-offs accepted / what we'd revisit: a dedicated cross-encoder would likely be more accurate and cheaper per call at larger scale; revisit only if the corpus grows substantially or Cohere credits become available.
+
+## D9: Confidence and escalation design  (2026-12-02, Phase 3)
+- Question: What decides whether a question gets answered or escalated to a human?
+- Options considered: (A) Similarity-score threshold alone (B) Groundedness check alone (secondary LLM verification of the drafted answer against its cited sources) (C) Hybrid — a cheap similarity-threshold pre-filter rejects clearly out-of-scope questions before spending an LLM call, then the groundedness check is the real gate for everything that passes
+- My initial instinct: proposed (C) directly, given Phase 2's own smoke test had already proven (A) alone is unreliable (the wrong/superseded doc scored *higher* than the correct one)
+- Decision: Option (C). Pre-filter threshold calibrated empirically at 0.40 cosine similarity (not guessed) against four representative queries: clearly in-scope/direct phrasing (0.686), clearly in-scope/colloquial phrasing (0.447), adjacent-but-uncovered (0.431), deliberate out-of-scope gap (0.372), totally unrelated (0.077). The groundedness check was extended beyond pure "grounded" to also check "sufficient" — an honest "the policy doesn't cover this" is grounded but not sufficient, and should still escalate rather than leave the customer stuck.
+- Why: a single similarity threshold can't reliably separate the colloquial-in-scope case (0.447) from the adjacent-uncovered case (0.431) — they're too close together, a genuine precision limit of similarity-only detection. Catching the clear-cut cases cheaply and deferring the fine distinction to the groundedness/sufficiency check (which looks at the actual drafted answer, not just the query) is the only design that handles both ends correctly.
+- Trade-offs accepted / what we'd revisit: the groundedness check's strictness on "sufficiency" varies somewhat run-to-run (observed directly — the same question/tier sometimes passed, sometimes escalated over an omitted eligibility detail) since it's itself an LLM judgment call, not a deterministic rule. This is a defensible conservative failure mode (false-positive escalation is safer than a confidently incomplete answer for a support agent) but isn't perfectly reproducible; Phase 7's resilience work (retries, possibly a second opinion on ambiguous verdicts) could tighten this further if time allows.
