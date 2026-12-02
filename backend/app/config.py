@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     llm_model_large: str = ""
     llm_model_small: str = ""
-    embedding_model: str = ""
+    embedding_model: str = "text-embedding-3-small"
 
     @property
     def cors_origin_list(self) -> list[str]:

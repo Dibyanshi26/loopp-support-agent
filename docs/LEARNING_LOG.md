@@ -51,3 +51,19 @@
   - Q: How did you make sure your eval and demo data cover the failure paths, not just the happy path? A: Each mock customer maps to a specific policy edge case — past_due blocks a clean refund, cancelled-over-60-days blocks it entirely, the locked customer forces an escalation instead of an answer, and the superseded doc tests that retrieval doesn't surface outdated policy. The data was designed backward from "what should fail and why," not just "what should succeed."
 - Open questions:
   - Exact chunking strategy (fixed/recursive/structure-aware, size, overlap) is Phase 2 — these docs were written with clear heading hierarchy and tables specifically so that choice has real structure to work with.
+
+## 2026-12-02 — Phase 2: ingestion and chunking
+- Concepts learned:
+  - Structure-aware chunking (split on `##` headings, recursive paragraph-split fallback only if a section is oversized) keeps tables and related sentences intact — verified directly: the `refund-policy` tier-comparison table came through as a single unbroken chunk.
+  - A contextual header (`"{title} > {section_heading}"`) prepended before embedding is what lets an isolated chunk (e.g. a bare table row) still carry enough meaning to match a query that never repeats the document's own title.
+  - **Vector similarity alone is not enough for grounding.** Smoke-tested query "How long is the refund window for an Enterprise customer?" against the ingested chunks by pure cosine similarity — the superseded (outdated) refund policy ranked *above* the current one (0.72 vs 0.65), because both documents are genuinely similar in wording. This is the exact failure the superseded-doc edge case was built to expose, and it's the concrete reason Phase 3 needs metadata filtering (`status = 'current'`) layered on top of similarity search, not just a theoretical justification.
+  - Idempotent re-ingestion via content hashing (sha256 of the raw file) — confirmed by running `ingest.py` twice; the second run reported 0 new/updated chunks across all 18 docs.
+- What was built (files):
+  - `backend/app/db.py` — psycopg connection helper with pgvector type registration
+  - `backend/app/rag/chunking.py` — structure-aware chunker (500-token cap, 50-token overlap on fallback splits)
+  - `backend/scripts/schema.sql` — `documents` + `chunks` tables, HNSW index on `embedding`, GIN index on a generated `tsv` column for full-text search
+  - `backend/scripts/ingest.py` — idempotent ingestion: parses frontmatter, chunks, embeds (OpenAI `text-embedding-3-small`, verified current via live docs before use), upserts
+- Interview Qs + my answers:
+  - Q: What happens with tables or lists split across chunks? A: They mostly don't get split — structure-aware chunking keeps each `##` section (where our tables live) as one chunk as long as it's under the token cap, which held true for every doc here (max chunk was 172 tokens, well under the 500 cap). If a section with a table ever exceeded the cap, the paragraph-boundary fallback could still cut inside a table, since it splits on blank lines, not table boundaries — a known limitation, not yet handled.
+- Open questions:
+  - How exactly will Phase 3 filter out superseded/wrong-tier chunks — before the vector search (SQL `WHERE`) or by re-ranking after? To be decided in Phase 3.
