@@ -1,7 +1,12 @@
 # Loom Script — Nimbus Cloud Support Agent
 
 Target length: 6-7 minutes. Screen + webcam. Read this as talking points, not word-for-word —
-sound natural. Exact test data (emails/PINs) is in `backend/data/seed/customers.json`.
+sound natural. Exact test data (emails/PINs) is in `backend/data/seed/customers.json` (also in
+the README's "Mock data" table).
+
+**Record against the live deployment**, not localhost — it's what the reviewer actually gets:
+- Frontend: https://frontend-mu-sooty-70vyl753dc.vercel.app
+- Backend: https://loopp-support-agent-production.up.railway.app
 
 ---
 
@@ -66,11 +71,12 @@ sound natural. Exact test data (emails/PINs) is in `backend/data/seed/customers.
 
 ## 6:30–7:00 — Wrap-up (on camera)
 
-- "A few honest trade-offs, documented in `docs/DECISIONS.md`: I'm running one LLM vendor
-  (OpenAI) rather than two, since that's what I had working credits for — fallback there is a
-  same-vendor model downgrade, not a cross-vendor failover. Voice's text-to-speech synthesizes
-  the whole response at once rather than streaming sentence-by-sentence, which is a bit higher
-  latency-to-first-audio than ideal."
+- "A few honest trade-offs, documented in `docs/DECISIONS.md` and the README: I'm running one
+  LLM vendor (OpenAI) rather than two, since that's what I had working credits for — fallback
+  there is a same-vendor model downgrade, not a cross-vendor failover. I didn't get to build a
+  formal evaluation harness given the deadline — the chaos panel and live voice testing were
+  the priority instead. And session memory is in-memory rather than Postgres-backed, so it
+  resets on a server restart — fine for a demo, not for production."
 - "Everything I built today, including real bugs I hit and fixed along the way — an audio
   feedback loop, a reasoning-token budget issue, a threading bug in my tracer — is logged
   honestly in `docs/DEBUG.md` and `docs/DECISIONS.md`, not hidden."
