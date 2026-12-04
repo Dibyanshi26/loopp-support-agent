@@ -82,23 +82,23 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
         await websocket.send_json({"type": "state", "value": "listening"})
 
     async def pump_stt_to_agent():
-        buffer = ""
+        # Flux's "transcript" field is the cumulative text for the current
+        # turn, not an incremental delta — no manual buffering/concatenation
+        # needed (unlike Nova-3's Results events). We only act on "Update"
+        # (interim display) and "EndOfTurn" (Flux's own semantic judgment
+        # that the sentence is complete, not just a silence timer);
+        # "StartOfTurn", "EagerEndOfTurn" and "TurnResumed" are part of
+        # Flux's full state machine but not used here — a deliberate scope
+        # cut (no early/eager response generation) given the time constraint.
         async for event in stt.events():
-            event_type = event.get("type")
-            if event_type == "Results":
-                alt = event["channel"]["alternatives"][0]
-                text = alt["transcript"]
-                if not text:
-                    continue
-                if event.get("is_final"):
-                    buffer = (buffer + " " + text).strip()
-                else:
-                    await websocket.send_json(
-                        {"type": "transcript", "text": (buffer + " " + text).strip(), "is_final": False}
-                    )
-            elif event_type == "UtteranceEnd" and buffer:
-                transcript = buffer
-                buffer = ""
+            if event.get("type") != "TurnInfo":
+                continue
+            turn_event = event.get("event")
+            transcript = event.get("transcript", "")
+
+            if turn_event == "Update" and transcript:
+                await websocket.send_json({"type": "transcript", "text": transcript, "is_final": False})
+            elif turn_event == "EndOfTurn" and transcript:
                 # Background task, not awaited here — this loop must keep
                 # consuming STT events (including a subsequent interrupt
                 # signal) while the agent is thinking/speaking, not block on it.

@@ -5,12 +5,18 @@ import websockets
 from app.config import settings
 
 # Verified live against developers.deepgram.com on 2026-12-04 (Phase 8).
-# linear16/16kHz/mono is what our AudioWorklet downsamples the mic to in the
-# browser — Deepgram (like most STT services) wants raw 16kHz mono PCM.
+# Flux (not Nova-3): purpose-built for voice agents, with NATIVE end-of-turn
+# detection (judges whether the sentence sounds semantically complete) rather
+# than Nova-3's pure silence-timer endpointing — meaningfully better for
+# utterances with natural mid-sentence pauses, like spelling out an email or
+# reading back a PIN (exactly our identity-verification flow). Lives at a
+# different endpoint (/v2/listen) with a different event model entirely —
+# see events() below and app/voice/handler.py. eot_threshold=0.8 is on the
+# patient side of the 0.5-1.0 range (less eager to cut someone off).
 STT_URL = (
-    "wss://api.deepgram.com/v1/listen"
-    "?model=nova-3&encoding=linear16&sample_rate=16000&channels=1"
-    "&interim_results=true&endpointing=300&utterance_end_ms=1000&vad_events=true"
+    "wss://api.deepgram.com/v2/listen"
+    "?model=flux-general-en&encoding=linear16&sample_rate=16000"
+    "&eot_threshold=0.8&eager_eot_threshold=0.6&eot_timeout_ms=5000"
 )
 
 
@@ -41,8 +47,11 @@ class DeepgramSTT:
                 pass
 
     async def events(self):
-        """Async generator yielding Deepgram's parsed JSON events (Results,
-        UtteranceEnd, SpeechStarted, etc.)."""
+        """Async generator yielding Deepgram's parsed JSON events. Flux sends
+        `{"type": "TurnInfo", "event": "StartOfTurn"|"Update"|"EagerEndOfTurn"
+        |"EndOfTurn"|"TurnResumed", "transcript": "...", "turn_index": N,
+        "end_of_turn_confidence": 0.0-1.0, ...}` — see app/voice/handler.py
+        for how each `event` value is handled."""
         async for message in self._ws:
             if isinstance(message, bytes):
                 continue
