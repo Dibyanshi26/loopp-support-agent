@@ -28,6 +28,14 @@ FILLER_PHRASES = [
     "Give me just a second.",
 ]
 
+# The initial filler is skipped entirely if the agent already has an answer
+# within this window — found via live testing that trivial turns ("Hi")
+# still got a "let me check that for you" even though the real reply was
+# already on its way, which reads as oddly repetitive rather than helpful.
+# Per-tool narrations (below) aren't subject to this delay — they only fire
+# when a tool call actually happens, which already implies a non-trivial turn.
+INITIAL_FILLER_DELAY_SECONDS = 1.5
+
 # Spoken as each tool call fires, not just once at the start — a multi-tool
 # turn can take 15+ seconds; without this, there's one filler phrase and
 # then dead air for the rest, which reads as broken rather than working.
@@ -99,6 +107,14 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
             {"type": "filler", "text": phrase, "data": base64.b64encode(audio).decode("ascii")}
         )
 
+    async def maybe_speak_initial_filler(turn_id: str, agent_done_event: asyncio.Event):
+        try:
+            await asyncio.wait_for(agent_done_event.wait(), timeout=INITIAL_FILLER_DELAY_SECONDS)
+            return  # agent already answered — no acknowledgement needed
+        except TimeoutError:
+            pass
+        await speak_filler(random.choice(FILLER_PHRASES), "filler_tts", turn_id)
+
     async def process_turn(transcript: str):
         nonlocal current_turn_id
         turn_id = uuid.uuid4().hex
@@ -106,10 +122,19 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
         trace = start_trace()
         turn_start = time.time()
 
+        try:
+            await _process_turn_body(transcript, turn_id, trace, turn_start)
+        except (WebSocketDisconnect, WebSocketDisconnected):
+            logger.info("voice turn %s | client disconnected mid-turn, discarding", turn_id)
+        except Exception:
+            logger.exception("voice turn %s | unexpected error", turn_id)
+
+    async def _process_turn_body(transcript: str, turn_id: str, trace: list, turn_start: float):
         logger.info("voice turn %s | USER: %s", turn_id, transcript)
         await websocket.send_json({"type": "transcript", "text": transcript, "is_final": True})
         await websocket.send_json({"type": "state", "value": "thinking"})
-        asyncio.create_task(speak_filler(random.choice(FILLER_PHRASES), "filler_tts", turn_id))
+        agent_done_event = asyncio.Event()
+        asyncio.create_task(maybe_speak_initial_filler(turn_id, agent_done_event))
 
         session["messages"].append({"role": "user", "content": transcript})
         agent_text = ""
@@ -146,6 +171,7 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
             loop = asyncio.get_running_loop()
             await asyncio.to_thread(run_agent_stream)
         agent_done_at = time.time()
+        agent_done_event.set()
 
         if turn_id in interrupted_turns:
             return  # user already started talking again — discard this turn
