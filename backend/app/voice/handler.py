@@ -7,6 +7,7 @@ import time
 import uuid
 
 from fastapi import WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketDisconnected
 
 from app.observability.tracer import span, start_trace, summarize
 from app.sessions import get_session
@@ -81,16 +82,17 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
                     if data.get("type") == "interrupt" and current_turn_id:
                         interrupted_turns.add(current_turn_id)
                         await websocket.send_json({"type": "state", "value": "listening"})
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, WebSocketDisconnected):
             pass
 
-    async def speak_filler(phrase: str, span_name: str):
+    async def speak_filler(phrase: str, span_name: str, turn_id: str):
         """Fires concurrently with agent processing — not awaited before it
         starts, so it doesn't add to the critical path. Each call's own small
         TTS call is traced too (see the given span name) so it shows up
         honestly in the latency breakdown rather than looking like free
         time. Used both for the initial generic acknowledgement and for
         per-tool-call progress narration."""
+        logger.info("voice turn %s | AGENT (filler): %s", turn_id, phrase)
         with span(span_name):
             audio = await synthesize(phrase)
         await websocket.send_json(
@@ -104,9 +106,10 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
         trace = start_trace()
         turn_start = time.time()
 
+        logger.info("voice turn %s | USER: %s", turn_id, transcript)
         await websocket.send_json({"type": "transcript", "text": transcript, "is_final": True})
         await websocket.send_json({"type": "state", "value": "thinking"})
-        asyncio.create_task(speak_filler(random.choice(FILLER_PHRASES), "filler_tts"))
+        asyncio.create_task(speak_filler(random.choice(FILLER_PHRASES), "filler_tts", turn_id))
 
         session["messages"].append({"role": "user", "content": transcript})
         agent_text = ""
@@ -133,7 +136,7 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
                                 for tc in tool_calls:
                                     phrase = TOOL_NARRATIONS.get(tc["name"], "Working on that...")
                                     asyncio.run_coroutine_threadsafe(
-                                        speak_filler(phrase, "narration_tts"), loop
+                                        speak_filler(phrase, "narration_tts", turn_id), loop
                                     )
                             elif node_name == "agent" and not tool_calls:
                                 text = _extract_text(msg.content)
@@ -148,6 +151,7 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
             return  # user already started talking again — discard this turn
 
         session["messages"].append({"role": "assistant", "content": agent_text})
+        logger.info("voice turn %s | AGENT: %s", turn_id, agent_text)
         await websocket.send_json({"type": "agent_text", "text": agent_text})
         await websocket.send_json({"type": "state", "value": "speaking"})
 
@@ -180,7 +184,22 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
             "total_utterance_end_to_audio_ms": round((tts_done_at - turn_start) * 1000, 1),
             **summary,
         }
-        logger.info("voice turn %s latency: %s", turn_id, latency_breakdown)
+        span_lines = "\n".join(
+            f"    {s['name']:<22} {s.get('model', ''):<20} {s['duration_ms']:>8.1f}ms"
+            for s in summary["spans"]
+        )
+        tts_span = next((s for s in summary["spans"] if s["name"] == "response_tts_stream"), {})
+        logger.info(
+            "voice turn %s | LATENCY: agent_thinking=%.1fs  tts_time_to_first_audio=%.0fms  "
+            "tts_full_synthesis=%.1fs  total=%.1fs  cost=$%.4f\n%s",
+            turn_id,
+            latency_breakdown["utterance_end_to_agent_done_ms"] / 1000,
+            tts_span.get("time_to_first_chunk_ms", 0.0),
+            latency_breakdown["agent_done_to_audio_ready_ms"] / 1000,
+            latency_breakdown["total_utterance_end_to_audio_ms"] / 1000,
+            summary["total_cost"],
+            span_lines,
+        )
         await websocket.send_json({"type": "trace_span", **latency_breakdown})
 
     async def pump_stt_to_agent():
@@ -209,7 +228,7 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
     try:
         await websocket.send_json({"type": "state", "value": "listening"})
         await asyncio.gather(pump_client_to_stt(), pump_stt_to_agent())
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, WebSocketDisconnected):
         pass
     finally:
         await stt.close()

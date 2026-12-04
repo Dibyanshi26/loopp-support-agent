@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 from fastapi import FastAPI, WebSocket
@@ -10,6 +11,12 @@ from app.chat import stream_chat_turn
 from app.config import settings
 from app.events import to_sse
 from app.voice.handler import handle_voice_websocket
+
+# Our own loggers (e.g. app.voice.handler's "voice" logger) default to
+# WARNING with no handler — INFO calls were silently dropped until this was
+# added. basicConfig attaches a StreamHandler to the root logger so they
+# actually reach stdout (and uvicorn's redirected log file).
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
 
 app = FastAPI(title="Loopp Support Agent API")
 
