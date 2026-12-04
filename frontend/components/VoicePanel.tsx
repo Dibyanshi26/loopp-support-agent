@@ -24,6 +24,12 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
   const streamRef = useRef<MediaStream | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const currentSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  // Set when the user interrupts; cleared when the next turn starts
+  // ("thinking"). Guards against a race where the server already sent
+  // agent_text/audio for the turn being interrupted before our interrupt
+  // message reached it — the client should never show/play a response to
+  // a question the user has already moved past.
+  const suppressResponseRef = useRef(false);
   const stateRef = useRef<VoiceState>("idle");
   const interruptCounterRef = useRef(0);
   const rafRef = useRef<number | null>(null);
@@ -62,12 +68,17 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
       };
 
       worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-        // Always forward audio, regardless of state — Deepgram's STT
-        // connection needs a continuous stream to stay alive, and this is
-        // also what lets the server detect speech during "speaking" if we
-        // ever add server-side barge-in detection alongside the client-side
-        // check below.
-        if (ws.readyState === WebSocket.OPEN) {
+        // Don't forward mic audio to the server while the agent is
+        // "speaking" — without headphones, the mic picks up the agent's own
+        // voice from the speakers, which gets transcribed as a new "user"
+        // utterance and sent back through the agent, causing an endless
+        // self-feedback loop (confirmed directly: this was the cause of the
+        // agent appearing to "repeat the answer" and never actually
+        // listening to a real interruption). Barge-in detection still works
+        // because it's a separate, purely local check on the mic's
+        // AnalyserNode (see runLevelLoop below), not dependent on sending
+        // audio to the server.
+        if (ws.readyState === WebSocket.OPEN && stateRef.current !== "speaking") {
           ws.send(event.data);
         }
       };
@@ -100,6 +111,9 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
         if (data.value !== "speaking") {
           setInterimText("");
         }
+        if (data.value === "thinking") {
+          suppressResponseRef.current = false; // a new turn has started
+        }
         break;
       case "transcript":
         if (data.is_final) {
@@ -110,10 +124,14 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
         }
         break;
       case "agent_text":
-        setTranscript((prev) => [...prev, { role: "agent", text: data.text ?? "" }]);
+        if (!suppressResponseRef.current) {
+          setTranscript((prev) => [...prev, { role: "agent", text: data.text ?? "" }]);
+        }
         break;
       case "audio":
-        playAudio(data.data ?? "");
+        if (!suppressResponseRef.current) {
+          playAudio(data.data ?? "");
+        }
         break;
       default:
         break;
@@ -143,6 +161,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
   function interrupt() {
     currentSourceRef.current?.stop();
     currentSourceRef.current = null;
+    suppressResponseRef.current = true;
     wsRef.current?.send(JSON.stringify({ type: "interrupt" }));
     setState("listening");
   }
