@@ -1,7 +1,13 @@
+import uuid
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
+from app.chat import stream_chat_turn
 from app.config import settings
+from app.events import to_sse
 
 app = FastAPI(title="Loopp Support Agent API")
 
@@ -17,3 +23,19 @@ app.add_middleware(
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "environment": settings.environment}
+
+
+class ChatRequest(BaseModel):
+    session_id: str
+    message: str
+
+
+@app.post("/chat/stream")
+async def chat_stream(req: ChatRequest) -> StreamingResponse:
+    turn_id = uuid.uuid4().hex
+
+    def event_stream():
+        for event in stream_chat_turn(req.session_id, turn_id, req.message):
+            yield to_sse(event)
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")

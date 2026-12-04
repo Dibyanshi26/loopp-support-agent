@@ -103,3 +103,18 @@
   - Q: What if a tool returns garbage? A: Not yet hardened — Phase 7 covers tool-failure handling (retry once, then degrade or escalate). Right now a malformed tool result would just flow into the LLM's next reasoning step as-is.
 - Open questions:
   - The agent's tool-call ordering isn't fully deterministic (LLM-driven), which is fine functionally (the gate still holds) but means the demo's exact tool sequence can vary slightly run to run — mitigated with explicit prompt guidance, not eliminated.
+
+## 2026-12-03 — Phase 5: streaming protocol and chat UI
+- Concepts learned:
+  - `EventSource` can't POST, so a chat endpoint that needs to send a message body has to use `fetch` + manual `ReadableStream` parsing instead — SSE itself is just a text format (`data: {...}\n\n`), not tied to any one browser API.
+  - LangGraph's `.stream(stream_mode=["updates","messages"])` gives two complementary views of the same execution: `updates` yields each node's *completed* state (clean for emitting fully-formed `tool_call`/`tool_result` events), while `messages` yields token-level deltas (needed for streaming the final answer word-by-word). Using only one mode would force a trade-off between "clean tool events" and "live token streaming."
+  - Next.js 16's Cache Components feature treats `Math.random()` evaluated during a Client Component's initial render as a prerendering hazard (the random value would get "baked in"), even though this app isn't actually using static prerendering in any meaningful way yet — found this directly from a dev-server error, not anticipated in advance. Fixed by generating the session ID inside a `useEffect` (client-only, post-mount) instead of a `useRef` initializer.
+- What was built (files):
+  - `app/events.py` — typed `Event` model (`type`, `turn_id`, `ts`, `seq`, `data`)
+  - `app/chat.py` — converts LangGraph's stream output into our typed events; in-memory per-session store (Phase 9 replaces this with Postgres-backed memory)
+  - `POST /chat/stream` in `app/main.py` — SSE endpoint
+  - `frontend/lib/sseClient.ts` — the fetch+ReadableStream SSE parser; `frontend/lib/events.ts` — TypeScript types mirroring `events.py`
+  - `frontend/components/Chat.tsx`, `StepStatus.tsx` — chat UI with live step chips, token-by-token streaming, citations, escalation banner
+- Interview Qs + my answers:
+  - Q: How do you handle the client disconnecting mid-stream? A: Not yet hardened — right now the backend generator keeps running server-side even if the client vanishes (FastAPI's `StreamingResponse` doesn't automatically cancel the generator on disconnect in every case). This is a real gap to revisit in Phase 7 (resilience).
+- Open questions: none new — verified the backend SSE pipeline directly via curl (full event sequence in order), and the frontend builds/renders/type-checks cleanly, but the actual click-through browser test still needs to happen (handed to the user, since I can't interact with a browser directly).
