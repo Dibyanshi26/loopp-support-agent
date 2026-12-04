@@ -1,5 +1,6 @@
 from langchain_core.tools import tool
 
+from app import chaos
 from app.agent.session import AgentSession
 from app.observability.tracer import span
 from app.rag.pipeline import answer_question
@@ -103,26 +104,44 @@ def build_tools(session: AgentSession) -> list:
         with span("tool:execute_action", action=action):
             session.log("tool_call", tool="execute_action", args={"action": action})
 
+            def dispatch() -> dict:
+                # Simulates an external system (e.g. a payment processor)
+                # being briefly down — one-shot chaos flag, consumed here.
+                if chaos.is_active("tool_failure"):
+                    chaos.set_flag("tool_failure", False)
+                    raise RuntimeError("Simulated downstream failure in execute_action")
+
+                if action == "issue_refund":
+                    record = find_by_id(session.customer_id)
+                    return actions.issue_refund(
+                        tier=session.tier,
+                        contract_status=session.contract_status,
+                        charge_date=charge_date,
+                        cancelled_on=record.get("cancelled_on"),
+                    )
+                if action == "change_plan":
+                    return actions.change_plan(new_tier)
+                if action == "create_support_ticket":
+                    return actions.create_support_ticket(summary)
+                if action == "reset_api_key":
+                    return actions.reset_api_key()
+                if action == "extend_trial":
+                    return actions.extend_trial(session.contract_status)
+                return {"error": f"Unknown action: {action}"}
+
             if not session.verified:
                 result = {"error": "Identity not verified — call verify_identity first."}
-            elif action == "issue_refund":
-                record = find_by_id(session.customer_id)
-                result = actions.issue_refund(
-                    tier=session.tier,
-                    contract_status=session.contract_status,
-                    charge_date=charge_date,
-                    cancelled_on=record.get("cancelled_on"),
-                )
-            elif action == "change_plan":
-                result = actions.change_plan(new_tier)
-            elif action == "create_support_ticket":
-                result = actions.create_support_ticket(summary)
-            elif action == "reset_api_key":
-                result = actions.reset_api_key()
-            elif action == "extend_trial":
-                result = actions.extend_trial(session.contract_status)
             else:
-                result = {"error": f"Unknown action: {action}"}
+                try:
+                    result = dispatch()
+                except Exception:
+                    try:
+                        result = dispatch()  # retry once
+                    except Exception as e:
+                        result = {
+                            "error": f"Action failed after retry: {e}",
+                            "escalate": True,
+                        }
 
             session.log("tool_result", tool="execute_action", result=result)
             return result

@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     llm_model_small: str = "gpt-6-luna"
     embedding_model: str = "text-embedding-3-small"
 
+    deepgram_api_key: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

@@ -22,6 +22,8 @@ def build_agent(session: AgentSession):
         model=settings.llm_model_large,
         api_key=settings.openai_api_key,
         callbacks=[TracingCallbackHandler()],
+        timeout=20.0,
+        max_retries=2,
     )
     tools = build_tools(session)
     return create_react_agent(

@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app import chaos
 from app.chat import stream_chat_turn
 from app.config import settings
 from app.events import to_sse
@@ -39,3 +40,19 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
             yield to_sse(event)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+class ChaosRequest(BaseModel):
+    flag: str
+    value: bool
+
+
+@app.get("/chaos")
+async def get_chaos() -> dict:
+    return chaos.get_flags()
+
+
+@app.post("/chaos")
+async def set_chaos(req: ChaosRequest) -> dict:
+    chaos.set_flag(req.flag, req.value)
+    return chaos.get_flags()

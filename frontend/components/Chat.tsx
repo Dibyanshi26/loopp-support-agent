@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { streamChat } from "@/lib/sseClient";
 import StepStatus, { type Step, toolLabel } from "@/components/StepStatus";
 import ObservabilityDrawer from "@/components/ObservabilityDrawer";
+import ChaosPanel from "@/components/ChaosPanel";
 import type { TraceSummary } from "@/lib/trace";
 
 interface Message {
@@ -106,6 +107,8 @@ export default function Chat() {
       <header className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800">
         <h1 className="font-semibold text-neutral-900 dark:text-neutral-100">Nimbus Cloud Support</h1>
       </header>
+
+      <ChaosPanel />
 
       <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3">
         {messages.map((m, i) => (
