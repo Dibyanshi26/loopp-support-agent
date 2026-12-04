@@ -1,0 +1,26 @@
+from langchain_openai import ChatOpenAI
+from langgraph.prebuilt import create_react_agent
+
+from app.agent.prompts import SYSTEM_PROMPT_V1
+from app.agent.session import AgentSession
+from app.config import settings
+from app.tools.tool_defs import build_tools
+
+MAX_ITERATIONS = 8
+
+
+def build_agent(session: AgentSession):
+    """Hybrid design: the LLM freely reasons and chooses which tools to call
+    (the ReAct loop, via create_react_agent), but the business rules that must
+    always hold — identity verified before account actions, policy-validated
+    actions — are enforced INSIDE the tool implementations (app/tools/
+    tool_defs.py), not left to the prompt alone. The LLM can try to call
+    execute_action before verify_identity; the tool will simply refuse.
+    """
+    model = ChatOpenAI(model=settings.llm_model_large, api_key=settings.openai_api_key)
+    tools = build_tools(session)
+    return create_react_agent(
+        model=model,
+        tools=tools,
+        prompt=SYSTEM_PROMPT_V1,
+    )
