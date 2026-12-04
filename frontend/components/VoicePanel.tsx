@@ -48,6 +48,11 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
 
       const audioContext = new AudioContext();
       audioContextRef.current = audioContext;
+      // Some browsers create a new AudioContext in a "suspended" state even
+      // after a user-gesture click (the button handler calling start() here)
+      // — resume() explicitly is the documented fix, and costs nothing if
+      // the context was already running.
+      await audioContext.resume();
       await audioContext.audioWorklet.addModule("/audio-worklets/pcm-downsampler.js");
 
       const source = audioContext.createMediaStreamSource(stream);
@@ -140,21 +145,36 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
 
   async function playAudio(base64: string) {
     const audioContext = audioContextRef.current;
-    if (!audioContext) return;
+    if (!audioContext) {
+      console.error("playAudio: no AudioContext available");
+      return;
+    }
+    // Defensive: a context can end up suspended again later (e.g. after tab
+    // backgrounding) even if resumed at start() — cheap to re-check here.
+    if (audioContext.state !== "running") {
+      await audioContext.resume();
+    }
+
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
 
     try {
-      const buffer = await audioContext.decodeAudioData(bytes.buffer);
+      // decodeAudioData detaches/consumes the buffer it's given — pass a
+      // copy, since bytes.buffer could in principle be reused/inspected
+      // afterward and a detached buffer would throw on reuse.
+      const buffer = await audioContext.decodeAudioData(bytes.buffer.slice(0));
       const source = audioContext.createBufferSource();
       source.buffer = buffer;
       source.connect(audioContext.destination);
       currentSourceRef.current = source;
       source.start();
-    } catch {
-      // Decoding failure shouldn't crash the session — the transcript text is
-      // still shown even if audio playback fails.
+    } catch (err) {
+      // Surfaced, not swallowed — if this is still broken, the browser
+      // console will show exactly why (e.g. a decode error) instead of just
+      // silent failure.
+      console.error("playAudio: decodeAudioData/playback failed", err);
+      setError("Couldn't play the agent's voice response (see console) — the text reply still works.");
     }
   }
 
