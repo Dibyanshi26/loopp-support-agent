@@ -10,6 +10,8 @@ const FLAGS = [
   { key: "tool_failure", label: "Simulate tool failure" },
 ] as const;
 
+// Rendered inside the Activity drawer's collapsed "Demo controls" section —
+// no outer border/label of its own; the drawer provides that framing.
 export default function ChaosPanel() {
   const [armed, setArmed] = useState<Record<string, boolean>>({});
 
@@ -24,19 +26,17 @@ export default function ChaosPanel() {
   }
 
   return (
-    <div className="rounded-xl border border-neutral-800 bg-neutral-900/40 px-3 py-2.5 flex flex-wrap items-center gap-2">
-      <span className="text-[11px] font-medium uppercase tracking-wide text-neutral-500 pr-1">
-        Chaos testing
-      </span>
+    <div className="flex flex-wrap items-center gap-2">
       {FLAGS.map((f) => (
         <button
           key={f.key}
           onClick={() => trigger(f.key)}
+          aria-pressed={!!armed[f.key]}
           className={
-            "text-xs px-2.5 py-1 rounded-full border transition-colors " +
+            "text-xs px-2.5 py-1.5 rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/60 " +
             (armed[f.key]
-              ? "bg-amber-900/40 border-amber-700 text-amber-300"
-              : "border-neutral-700 text-neutral-400 hover:border-neutral-600 hover:text-neutral-300")
+              ? "bg-ink border-ink text-black"
+              : "border-line text-faint hover:border-ink/40 hover:text-ink")
           }
         >
           {armed[f.key] ? `${f.label} — armed` : f.label}

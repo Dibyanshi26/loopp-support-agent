@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { TraceSummary } from "@/lib/trace";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const WS_URL = API_URL.replace(/^http/, "ws") + "/voice/ws";
 
-type VoiceState = "idle" | "listening" | "thinking" | "speaking" | "error";
+export type VoiceState = "idle" | "listening" | "thinking" | "speaking" | "error";
 
 // A few consecutive loud frames while the agent is speaking means "the user
 // is actually talking over it", not a single noise spike or a mic blip.
@@ -31,11 +32,33 @@ function newId() {
   return Math.random().toString(36).slice(2);
 }
 
-export default function VoicePanel({ sessionId }: { sessionId: string }) {
+interface VoicePanelProps {
+  sessionId: string;
+  // The conversation list, interim text, tool-progress steps, and trace are
+  // all owned by the parent now (AppShell) so chat and voice turns render
+  // in one shared thread instead of two separate transcript boxes — this
+  // component focuses purely on mic capture, the WS protocol, audio
+  // playback, and barge-in; it reports what happened via these callbacks.
+  onUserFinal: (text: string) => void;
+  onInterimChange: (text: string) => void;
+  onAgentText: (text: string) => void;
+  onFillerChange: (text: string | null) => void;
+  onVoiceStateChange: (state: VoiceState) => void;
+  onTrace: (trace: TraceSummary) => void;
+}
+
+export default function VoicePanel({
+  sessionId,
+  onUserFinal,
+  onInterimChange,
+  onAgentText,
+  onFillerChange,
+  onVoiceStateChange,
+  onTrace,
+}: VoicePanelProps) {
   const [state, setState] = useState<VoiceState>("idle");
-  const [interimText, setInterimText] = useState("");
-  const [transcript, setTranscript] = useState<{ role: "user" | "agent"; text: string }[]>([]);
   const [level, setLevel] = useState(0);
+  const [isMuted, setIsMuted] = useState(false);
   // The FIRST "Start voice" click shares `sessionId` with chat, so identity
   // verified in chat carries over without re-verifying (the explicit Phase 9
   // requirement). But every click AFTER an "End voice" generates a genuinely
@@ -47,8 +70,6 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
   const voiceSessionIdRef = useRef<string | null>(null);
   const hasEndedBeforeRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [fillerLabel, setFillerLabel] = useState<string | null>(null);
-  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -69,31 +90,28 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
   // a question the user has already moved past.
   const suppressResponseRef = useRef(false);
   const stateRef = useRef<VoiceState>("idle");
+  const isMutedRef = useRef(false);
   const interruptCounterRef = useRef(0);
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
     stateRef.current = state;
+    onVoiceStateChange(state);
+    // onVoiceStateChange intentionally omitted — it's a stable callback from
+    // the parent's render and including it would re-run this on every parent
+    // re-render for no reason; state is the only thing that should retrigger it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
   useEffect(() => {
-    // Without this, the transcript box's own scroll position stays wherever
-    // it was — new turns keep getting added correctly, but scroll out of
-    // view below the visible area, looking like the conversation stopped
-    // updating even though it hasn't (confirmed via the backend log: a
-    // multi-turn conversation was processed correctly while the UI only
-    // ever showed the first couple of turns).
-    transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [transcript, interimText, fillerLabel]);
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
 
   async function start() {
     setError(null);
 
     if (hasEndedBeforeRef.current) {
       voiceSessionIdRef.current = newId(); // fresh conversation, not a resume
-      setTranscript([]);
-      setInterimText("");
-      setFillerLabel(null);
     } else {
       voiceSessionIdRef.current = sessionId; // first-ever start: share chat's session
     }
@@ -140,8 +158,13 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
         // listening to a real interruption). Barge-in detection still works
         // because it's a separate, purely local check on the mic's
         // AnalyserNode (see runLevelLoop below), not dependent on sending
-        // audio to the server.
-        if (ws.readyState === WebSocket.OPEN && stateRef.current !== "speaking") {
+        // audio to the server. User-initiated mute is the same idea, applied
+        // manually instead of automatically.
+        if (
+          ws.readyState === WebSocket.OPEN &&
+          stateRef.current !== "speaking" &&
+          !isMutedRef.current
+        ) {
           ws.send(event.data);
         }
       };
@@ -173,7 +196,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
       case "state":
         setState(data.value as VoiceState);
         if (data.value !== "speaking") {
-          setInterimText("");
+          onInterimChange("");
         }
         if (data.value === "thinking") {
           suppressResponseRef.current = false; // a new turn has started
@@ -185,25 +208,22 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
         break;
       case "transcript":
         if (data.is_final) {
-          setTranscript((prev) => [...prev, { role: "user", text: data.text ?? "" }]);
-          setInterimText("");
+          onUserFinal(data.text ?? "");
+          onInterimChange("");
         } else {
-          setInterimText(data.text ?? "");
+          onInterimChange(data.text ?? "");
         }
         break;
       case "filler":
         // Text-only status update now (see backend D27) — no audio to play.
-        // Doesn't go in the permanent transcript — it's a progress
-        // acknowledgement ("verifying your identity..."), not part of the
-        // actual answer, and shouldn't clutter conversation history.
         if (!suppressResponseRef.current) {
-          setFillerLabel(data.text ?? null);
+          onFillerChange(data.text ?? null);
         }
         break;
       case "agent_text":
-        setFillerLabel(null);
+        onFillerChange(null);
         if (!suppressResponseRef.current) {
-          setTranscript((prev) => [...prev, { role: "agent", text: data.text ?? "" }]);
+          onAgentText(data.text ?? "");
         }
         break;
       case "audio_chunk":
@@ -213,9 +233,18 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
         break;
       case "audio_done":
         break;
-      case "trace_span":
-        console.log("[voice latency]", data);
+      case "trace_span": {
+        // The voice payload is latency_breakdown spread with **summary (see
+        // handler.py) — summary's own fields (spans/total_cost/
+        // total_tokens_in/total_tokens_out/total_latency_ms/span_count)
+        // exactly match TraceSummary; the three voice-specific breakdown
+        // fields alongside them are simply ignored here since the shared
+        // drawer doesn't have a voice-specific view.
+        const { spans, total_cost, total_tokens_in, total_tokens_out, total_latency_ms, span_count } =
+          data as unknown as TraceSummary;
+        onTrace({ spans, total_cost, total_tokens_in, total_tokens_out, total_latency_ms, span_count });
         break;
+      }
       default:
         break;
     }
@@ -337,6 +366,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
     scheduledSourcesRef.current = [];
     nextPlayTimeRef.current = 0;
     hasEndedBeforeRef.current = true; // next start() gets a fresh session, not a resume
+    setIsMuted(false);
     setState("idle");
   }
 
@@ -344,65 +374,93 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
 
   const stateLabel: Record<VoiceState, string> = {
     idle: "Voice off",
-    listening: "Listening…",
+    listening: "Listening",
     thinking: "Thinking…",
-    speaking: "Speaking…",
+    speaking: "Speaking",
     error: "Error",
   };
 
+  const active = state !== "idle";
+  const barCount = 28;
+
   return (
-    <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 p-4 flex flex-col gap-3 shadow-xl shadow-black/20">
-      <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-neutral-300 flex items-center gap-1.5">
-          {state === "listening" && <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />}
-          {state === "speaking" && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />}
-          {stateLabel[state]}
-        </span>
+    <div className="rounded-xl border border-line bg-panel p-4 flex flex-col gap-3">
+      <div className="flex items-center gap-4">
         <button
-          onClick={state === "idle" ? start : stop}
+          onClick={state === "idle" ? start : undefined}
+          disabled={active}
+          aria-label={state === "idle" ? "Start voice session" : stateLabel[state]}
           className={
-            "text-xs px-3.5 py-1.5 rounded-full font-medium transition-colors " +
-            (state === "idle"
-              ? "bg-blue-600 hover:bg-blue-500 text-white"
-              : "bg-neutral-800 text-neutral-300 border border-neutral-700 hover:border-neutral-600")
+            "mic-orb shrink-0 h-14 w-14 rounded-full flex items-center justify-center " +
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/60 " +
+            (state === "idle" ? "cursor-pointer" : "cursor-default") +
+            (state === "listening" ? " mic-orb-active" : "")
           }
         >
-          {state === "idle" ? "Start voice" : "End voice"}
-        </button>
-      </div>
-
-      {error && <p className="text-xs text-red-400">{error}</p>}
-
-      {state !== "idle" && (
-        <div className="flex items-center gap-0.5 h-8">
-          {Array.from({ length: 24 }).map((_, i) => (
-            <div
-              key={i}
-              className="w-1 rounded-full bg-blue-500 transition-all"
-              style={{
-                height: `${Math.max(4, Math.min(32, level * 200 * (0.5 + Math.abs(Math.sin(i + level * 10)))))}px`,
-              }}
+          <svg viewBox="0 0 24 24" className="h-6 w-6 text-black/70" fill="none" aria-hidden="true">
+            <path
+              d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Z"
+              stroke="currentColor"
+              strokeWidth="1.6"
             />
-          ))}
-        </div>
-      )}
+            <path
+              d="M7 11v1a5 5 0 0 0 10 0v-1M12 17v3"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
 
-      <div className="flex flex-col gap-1.5 max-h-80 overflow-y-auto text-sm">
-        {transcript.map((t, i) => (
-          <p key={i} className={t.role === "user" ? "text-neutral-100" : "text-neutral-500"}>
-            <span className="font-medium">{t.role === "user" ? "You: " : "Agent: "}</span>
-            {t.text}
+        <div className="flex-1 min-w-0">
+          {active ? (
+            <div className="flex items-end gap-[3px] h-9" aria-hidden="true">
+              {Array.from({ length: barCount }).map((_, i) => (
+                <div
+                  key={i}
+                  className="w-[3px] rounded-full bg-faint motion-reduce:transition-none transition-[height] duration-100"
+                  style={{
+                    height: `${Math.max(3, Math.min(36, level * 220 * (0.5 + Math.abs(Math.sin(i + level * 10)))))}px`,
+                  }}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-faint">Tap the microphone to start a voice session.</p>
+          )}
+          <p className="text-sm text-ink mt-1" aria-live="polite">
+            {stateLabel[state]}
           </p>
-        ))}
-        {interimText && <p className="text-neutral-400 italic">You: {interimText}</p>}
-        {fillerLabel && state === "thinking" && (
-          <p className="text-neutral-400 italic">Agent: {fillerLabel}</p>
+        </div>
+
+        {active && (
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => setIsMuted((m) => !m)}
+              aria-label={isMuted ? "Unmute microphone" : "Mute microphone"}
+              aria-pressed={isMuted}
+              className={
+                "text-xs px-3 py-1.5 rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/60 " +
+                (isMuted
+                  ? "bg-panel-hover border-line text-ink"
+                  : "border-line text-faint hover:text-ink hover:border-ink/40")
+              }
+            >
+              {isMuted ? "Muted" : "Mute"}
+            </button>
+            <button
+              onClick={stop}
+              className="text-xs px-3 py-1.5 rounded-full border border-line text-faint hover:text-ink hover:border-ink/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/60"
+            >
+              End voice
+            </button>
+          </div>
         )}
-        <div ref={transcriptEndRef} />
       </div>
 
+      {error && <p className="text-xs text-faint">{error}</p>}
       {state === "speaking" && (
-        <p className="text-xs text-neutral-400">Start talking to interrupt the agent.</p>
+        <p className="text-xs text-faint">Start talking to interrupt the agent.</p>
       )}
     </div>
   );
