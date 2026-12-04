@@ -25,6 +25,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
   const [level, setLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [fillerLabel, setFillerLabel] = useState<string | null>(null);
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -51,6 +52,16 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+
+  useEffect(() => {
+    // Without this, the transcript box's own scroll position stays wherever
+    // it was — new turns keep getting added correctly, but scroll out of
+    // view below the visible area, looking like the conversation stopped
+    // updating even though it hasn't (confirmed via the backend log: a
+    // multi-turn conversation was processed correctly while the UI only
+    // ever showed the first couple of turns).
+    transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [transcript, interimText, fillerLabel]);
 
   async function start() {
     setError(null);
@@ -369,7 +380,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
         </div>
       )}
 
-      <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto text-sm">
+      <div className="flex flex-col gap-1.5 max-h-80 overflow-y-auto text-sm">
         {transcript.map((t, i) => (
           <p key={i} className={t.role === "user" ? "text-neutral-900 dark:text-neutral-100" : "text-neutral-500"}>
             <span className="font-medium">{t.role === "user" ? "You: " : "Agent: "}</span>
@@ -380,6 +391,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
         {fillerLabel && state === "thinking" && (
           <p className="text-neutral-400 italic">Agent: {fillerLabel}</p>
         )}
+        <div ref={transcriptEndRef} />
       </div>
 
       {state === "speaking" && (

@@ -3,6 +3,7 @@ import base64
 import json
 import logging
 import random
+import re
 import time
 import uuid
 
@@ -48,6 +49,21 @@ TOOL_NARRATIONS = {
     "execute_action": "Processing that now...",
     "escalate_to_human": "Connecting you with a specialist...",
 }
+
+
+def _clean_for_voice(text: str) -> str:
+    """The agent's prompt is shared with chat, which renders markdown fine —
+    voice has no renderer, so a literal '**TICK-123**' gets read aloud as
+    "asterisk asterisk TICK dash one two three asterisk asterisk" (confirmed
+    directly by the user). Strips markdown syntax before the text is ever
+    displayed or spoken, rather than adapting the whole shared prompt, which
+    risks destabilizing chat's behavior under this time constraint."""
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)  # **bold**
+    text = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", r"\1", text)  # *italic*, not already-stripped bold
+    text = re.sub(r"`([^`]+)`", r"\1", text)  # `code`
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)  # [text](url) -> text
+    text = text.replace("→", " to ").replace("*", "")
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _extract_text(content) -> str:
@@ -192,6 +208,8 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
         # already started playing, cutting into the middle of it.
         for pending_task in pending_speech_tasks:
             pending_task.cancel()
+
+        agent_text = _clean_for_voice(agent_text)
 
         if turn_id in interrupted_turns:
             return  # user already started talking again — discard this turn
