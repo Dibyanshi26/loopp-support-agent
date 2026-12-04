@@ -13,16 +13,24 @@ from starlette.websockets import WebSocketDisconnected
 from app.observability.tracer import span, start_trace, summarize
 from app.sessions import get_session
 from app.voice.deepgram_stt import DeepgramSTT
-from app.voice.deepgram_tts import DeepgramTTSStream, synthesize
+from app.voice.deepgram_tts import DeepgramTTSStream
 
 logger = logging.getLogger("voice")
 
-# Short, generic acknowledgement spoken immediately after the user finishes
+# Shown as a text-only status update immediately after the user finishes
 # talking, while the real agent processing (several seconds, multiple LLM
 # calls) happens in the background — without this, the gap between "I
 # finished speaking" and "the agent starts speaking" can feel like the app
 # is broken rather than just thinking. Picked randomly so repeated turns in
 # one demo don't sound robotic.
+#
+# These were originally spoken aloud via TTS (CLAUDE.md's voice design calls
+# for "tool progress spoken briefly"), but live testing found hearing
+# "Verifying your identity... Checking your subscription... Searching our
+# policies..." before every single account-related answer was more
+# distracting than helpful — see DECISIONS.md D27. Downgraded to text-only
+# status updates: still satisfies "tool progress streamed live to the UI",
+# costs no extra TTS latency/money, and removes the chattiness.
 FILLER_PHRASES = [
     "Let me check that for you.",
     "One moment, looking into that now.",
@@ -37,11 +45,10 @@ FILLER_PHRASES = [
 # when a tool call actually happens, which already implies a non-trivial turn.
 INITIAL_FILLER_DELAY_SECONDS = 1.5
 
-# Spoken as each tool call fires, not just once at the start — a multi-tool
-# turn can take 15+ seconds; without this, there's one filler phrase and
-# then dead air for the rest, which reads as broken rather than working.
-# CLAUDE.md's own voice design calls for exactly this ("tool progress is
-# spoken briefly"). Keyed by tool name; unknown tools get a generic phrase.
+# Shown as each tool call fires, not just once at the start — a multi-tool
+# turn can take 15+ seconds; without this, there's one status update and
+# then nothing for the rest, which reads as broken rather than working.
+# Keyed by tool name; unknown tools get a generic phrase.
 TOOL_NARRATIONS = {
     "verify_identity": "Verifying your identity...",
     "get_subscription": "Checking your subscription...",
@@ -109,19 +116,13 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
         except (WebSocketDisconnect, WebSocketDisconnected):
             pass
 
-    async def speak_filler(phrase: str, span_name: str, turn_id: str):
-        """Fires concurrently with agent processing — not awaited before it
-        starts, so it doesn't add to the critical path. Each call's own small
-        TTS call is traced too (see the given span name) so it shows up
-        honestly in the latency breakdown rather than looking like free
-        time. Used both for the initial generic acknowledgement and for
-        per-tool-call progress narration."""
-        logger.info("voice turn %s | AGENT (filler): %s", turn_id, phrase)
-        with span(span_name):
-            audio = await synthesize(phrase)
-        await websocket.send_json(
-            {"type": "filler", "text": phrase, "data": base64.b64encode(audio).decode("ascii")}
-        )
+    async def speak_filler(phrase: str, turn_id: str):
+        """Text-only status update — no TTS call, see D27. Still async/
+        awaitable so call sites (the delayed initial filler, and per-tool
+        narration fired from the agent's streaming loop) don't need to
+        change shape even though there's no synthesis latency to await now."""
+        logger.info("voice turn %s | AGENT (status): %s", turn_id, phrase)
+        await websocket.send_json({"type": "filler", "text": phrase})
 
     async def maybe_speak_initial_filler(turn_id: str, agent_done_event: asyncio.Event):
         try:
@@ -129,7 +130,7 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
             return  # agent already answered — no acknowledgement needed
         except TimeoutError:
             pass
-        await speak_filler(random.choice(FILLER_PHRASES), "filler_tts", turn_id)
+        await speak_filler(random.choice(FILLER_PHRASES), turn_id)
 
     async def process_turn(transcript: str):
         nonlocal current_turn_id
@@ -185,7 +186,7 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
                                     phrase = TOOL_NARRATIONS.get(tc["name"], "Working on that...")
                                     pending_speech_tasks.append(
                                         asyncio.run_coroutine_threadsafe(
-                                            speak_filler(phrase, "narration_tts", turn_id), loop
+                                            speak_filler(phrase, turn_id), loop
                                         )
                                     )
                             elif node_name == "agent" and not tool_calls:

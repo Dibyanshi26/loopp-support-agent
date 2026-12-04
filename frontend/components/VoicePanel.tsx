@@ -9,8 +9,17 @@ type VoiceState = "idle" | "listening" | "thinking" | "speaking" | "error";
 
 // A few consecutive loud frames while the agent is speaking means "the user
 // is actually talking over it", not a single noise spike or a mic blip.
-const INTERRUPT_VOLUME_THRESHOLD = 0.08;
-const INTERRUPT_FRAMES_REQUIRED = 4;
+// Lowered from 0.08 after live testing found real interruptions often
+// weren't crossing that threshold on laptop speakers — getUserMedia's
+// echoCancellation processes the mic signal before it ever reaches our
+// AnalyserNode, and on a laptop (speaker and mic a few inches apart, no
+// headphones) that same echo-cancellation can attenuate genuine near-end
+// speech during simultaneous playback, not just the agent's own echo. If
+// 0.04 still isn't sensitive enough in practice, see the console.debug log
+// in runLevelLoop below for the actual live rms values to retune from real
+// numbers instead of guessing again.
+const INTERRUPT_VOLUME_THRESHOLD = 0.04;
+const INTERRUPT_FRAMES_REQUIRED = 3;
 
 // Must match app/voice/deepgram_tts.py's SPEAK_WS_URL sample_rate param —
 // the main agent response streams as raw PCM16 at this rate (not a
@@ -183,12 +192,12 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
         }
         break;
       case "filler":
-        // Plays immediately, doesn't go in the permanent transcript — it's
-        // an acknowledgement ("let me check that"), not part of the actual
-        // answer, and shouldn't clutter conversation history.
+        // Text-only status update now (see backend D27) — no audio to play.
+        // Doesn't go in the permanent transcript — it's a progress
+        // acknowledgement ("verifying your identity..."), not part of the
+        // actual answer, and shouldn't clutter conversation history.
         if (!suppressResponseRef.current) {
           setFillerLabel(data.text ?? null);
-          playAudio(data.data ?? "");
         }
         break;
       case "agent_text":
@@ -209,42 +218,6 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
         break;
       default:
         break;
-    }
-  }
-
-  async function playAudio(base64: string) {
-    const audioContext = audioContextRef.current;
-    if (!audioContext) {
-      console.error("playAudio: no AudioContext available");
-      return;
-    }
-    // Defensive: a context can end up suspended again later (e.g. after tab
-    // backgrounding) even if resumed at start() — cheap to re-check here.
-    if (audioContext.state !== "running") {
-      await audioContext.resume();
-    }
-
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-
-    try {
-      // decodeAudioData detaches/consumes the buffer it's given — pass a
-      // copy, since bytes.buffer could in principle be reused/inspected
-      // afterward and a detached buffer would throw on reuse.
-      const buffer = await audioContext.decodeAudioData(bytes.buffer.slice(0));
-      // Scheduled through the same gapless queue as the streamed response
-      // (see scheduleBuffer below) — filler/narration phrases can now fire
-      // multiple times per turn (one per tool call), so without shared
-      // scheduling, two arriving close together would overlap instead of
-      // playing back-to-back.
-      scheduleBuffer(audioContext, buffer);
-    } catch (err) {
-      // Surfaced, not swallowed — if this is still broken, the browser
-      // console will show exactly why (e.g. a decode error) instead of just
-      // silent failure.
-      console.error("playAudio: decodeAudioData/playback failed", err);
-      setError("Couldn't play the agent's voice response (see console) — the text reply still works.");
     }
   }
 
@@ -278,12 +251,9 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
     scheduleBuffer(audioContext, buffer);
   }
 
-  /** Shared by playAudio (filler/narration, mp3-decoded) and playPCMChunk
-   * (the streamed response, raw PCM) — once either has produced a decoded
-   * AudioBuffer, scheduling it is identical regardless of source format.
-   * Schedules back-to-back with whatever's already queued, not "now" — that
-   * keeps everything gapless even when clips arrive at an uneven pace
-   * (narration phrases especially, which fire asynchronously per tool call). */
+  /** Used by playPCMChunk for the streamed response. Schedules back-to-back
+   * with whatever's already queued, not "now" — keeps playback gapless even
+   * when chunks arrive at an uneven pace. */
   function scheduleBuffer(audioContext: AudioContext, buffer: AudioBuffer) {
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
@@ -316,6 +286,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
     const analyser = analyserRef.current;
     if (!analyser) return;
     const data = new Uint8Array(analyser.frequencyBinCount);
+    let debugFrameCount = 0;
 
     function tick() {
       if (!analyserRef.current) return;
@@ -329,6 +300,15 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
       setLevel(rms);
 
       if (stateRef.current === "speaking") {
+        // Throttled to ~6/sec (every 10th frame at 60fps) — enough
+        // resolution to see whether real interrupting speech is actually
+        // crossing INTERRUPT_VOLUME_THRESHOLD without flooding the console.
+        // If live testing still shows missed interruptions, check these
+        // numbers first rather than re-guessing the threshold.
+        debugFrameCount += 1;
+        if (debugFrameCount % 10 === 0) {
+          console.debug(`[barge-in] rms=${rms.toFixed(3)} threshold=${INTERRUPT_VOLUME_THRESHOLD}`);
+        }
         if (rms > INTERRUPT_VOLUME_THRESHOLD) {
           interruptCounterRef.current += 1;
           if (interruptCounterRef.current >= INTERRUPT_FRAMES_REQUIRED) {
