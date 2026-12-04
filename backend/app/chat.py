@@ -1,26 +1,9 @@
 import json
 from collections.abc import Iterator
 
-from app.agent.graph import build_agent
-from app.agent.session import AgentSession
 from app.events import Event, make_event
 from app.observability.tracer import start_trace, summarize
-
-# In-memory session store. Phase 9 replaces this with Postgres-backed shared
-# memory (chat <-> voice); this is enough for Phase 5's own scope (the
-# streaming protocol itself).
-_sessions: dict[str, dict] = {}
-
-
-def _get_session(session_id: str) -> dict:
-    if session_id not in _sessions:
-        agent_session = AgentSession()
-        _sessions[session_id] = {
-            "agent_session": agent_session,
-            "agent": build_agent(agent_session),
-            "messages": [],
-        }
-    return _sessions[session_id]
+from app.sessions import get_session
 
 
 def _extract_text(content) -> str:
@@ -36,7 +19,7 @@ def _extract_text(content) -> str:
 
 
 def stream_chat_turn(session_id: str, turn_id: str, user_message: str) -> Iterator[Event]:
-    session = _get_session(session_id)
+    session = get_session(session_id)
     session["messages"].append({"role": "user", "content": user_message})
     trace = start_trace()
 

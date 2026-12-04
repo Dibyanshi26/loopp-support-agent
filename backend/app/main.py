@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -9,6 +9,7 @@ from app import chaos
 from app.chat import stream_chat_turn
 from app.config import settings
 from app.events import to_sse
+from app.voice.handler import handle_voice_websocket
 
 app = FastAPI(title="Loopp Support Agent API")
 
@@ -56,3 +57,8 @@ async def get_chaos() -> dict:
 async def set_chaos(req: ChaosRequest) -> dict:
     chaos.set_flag(req.flag, req.value)
     return chaos.get_flags()
+
+
+@app.websocket("/voice/ws")
+async def voice_ws(websocket: WebSocket) -> None:
+    await handle_voice_websocket(websocket)

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { streamChat } from "@/lib/sseClient";
 import StepStatus, { type Step, toolLabel } from "@/components/StepStatus";
 import ObservabilityDrawer from "@/components/ObservabilityDrawer";
 import ChaosPanel from "@/components/ChaosPanel";
+import VoicePanel from "@/components/VoicePanel";
 import type { TraceSummary } from "@/lib/trace";
 
 interface Message {
@@ -25,12 +26,16 @@ export default function Chat() {
   const [steps, setSteps] = useState<Step[]>([]);
   const [streamingText, setStreamingText] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
-  // Generated client-side after mount (not in the ref initializer) — Next.js's
-  // Cache Components prerendering flags Math.random() evaluated during render
-  // as non-deterministic, since it'd get baked into the prerendered output.
-  const sessionId = useRef("");
+  // Generated client-side after mount (not in a ref initializer, not in
+  // useState's initializer) — Next.js's Cache Components prerendering flags
+  // Math.random() evaluated during render as non-deterministic, since it'd
+  // get baked into the prerendered output. Same session_id is shared with
+  // VoicePanel below, so identity/tier/history carry over between transports.
+  const [sessionId, setSessionId] = useState("");
+  const [voiceOpen, setVoiceOpen] = useState(false);
   useEffect(() => {
-    sessionId.current = newId();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional one-time client-only ID generation
+    setSessionId(newId());
   }, []);
 
   async function send() {
@@ -50,7 +55,7 @@ export default function Chat() {
     const stepByTool: Record<string, string> = {};
 
     try {
-      for await (const event of streamChat(sessionId.current, text)) {
+      for await (const event of streamChat(sessionId, text)) {
         switch (event.type) {
           case "tool_call": {
             const name = event.data.name as string;
@@ -90,7 +95,7 @@ export default function Chat() {
             break;
         }
       }
-    } catch (err) {
+    } catch {
       assistantText = assistantText || "Sorry, something went wrong reaching the agent.";
     }
 
@@ -104,11 +109,28 @@ export default function Chat() {
 
   return (
     <div className="flex flex-col h-screen max-w-2xl mx-auto bg-white dark:bg-neutral-950">
-      <header className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800">
+      <header className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
         <h1 className="font-semibold text-neutral-900 dark:text-neutral-100">Nimbus Cloud Support</h1>
+        <button
+          onClick={() => setVoiceOpen((v) => !v)}
+          className={
+            "text-xs px-3 py-1.5 rounded-full font-medium " +
+            (voiceOpen
+              ? "bg-blue-600 text-white"
+              : "bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300")
+          }
+        >
+          🎙 Voice
+        </button>
       </header>
 
       <ChaosPanel />
+
+      {voiceOpen && sessionId && (
+        <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800">
+          <VoicePanel sessionId={sessionId} />
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3">
         {messages.map((m, i) => (
