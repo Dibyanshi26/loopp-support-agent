@@ -134,7 +134,14 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
         await websocket.send_json({"type": "transcript", "text": transcript, "is_final": True})
         await websocket.send_json({"type": "state", "value": "thinking"})
         agent_done_event = asyncio.Event()
-        asyncio.create_task(maybe_speak_initial_filler(turn_id, agent_done_event))
+        # Every filler/narration TTS call is tracked here so ALL of them —
+        # not just the initial one — can be force-cancelled the instant the
+        # real response is ready, regardless of how close the timing race
+        # was (see the cancellation below for why this matters).
+        pending_speech_tasks: list = []
+        pending_speech_tasks.append(
+            asyncio.create_task(maybe_speak_initial_filler(turn_id, agent_done_event))
+        )
 
         session["messages"].append({"role": "user", "content": transcript})
         agent_text = ""
@@ -160,8 +167,10 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
                             if node_name == "agent" and tool_calls:
                                 for tc in tool_calls:
                                     phrase = TOOL_NARRATIONS.get(tc["name"], "Working on that...")
-                                    asyncio.run_coroutine_threadsafe(
-                                        speak_filler(phrase, "narration_tts", turn_id), loop
+                                    pending_speech_tasks.append(
+                                        asyncio.run_coroutine_threadsafe(
+                                            speak_filler(phrase, "narration_tts", turn_id), loop
+                                        )
                                     )
                             elif node_name == "agent" and not tool_calls:
                                 text = _extract_text(msg.content)
@@ -172,6 +181,17 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
             await asyncio.to_thread(run_agent_stream)
         agent_done_at = time.time()
         agent_done_event.set()
+        # Belt-and-suspenders beyond the event: setting it only stops a
+        # filler/narration from *starting* if it hasn't yet — if one is
+        # already mid-synthesis (lost the timing race by a hair), cancel it
+        # outright so it can never send its audio at all. Confirmed via live
+        # testing this race is real: a filler/narration's own TTS call (~1s,
+        # batch REST) is slower than the real response's time-to-first-chunk
+        # (~350ms, streaming), so one that "loses" the race by even a
+        # little can still have its audio arrive AFTER the real answer has
+        # already started playing, cutting into the middle of it.
+        for pending_task in pending_speech_tasks:
+            pending_task.cancel()
 
         if turn_id in interrupted_turns:
             return  # user already started talking again — discard this turn
