@@ -4,6 +4,8 @@ import re
 from openai import OpenAI
 
 from app.config import settings
+from app.observability.pricing import estimate_cost
+from app.observability.tracer import span
 
 _client = OpenAI(api_key=settings.openai_api_key)
 
@@ -16,9 +18,10 @@ def chat(
 ) -> str:
     """Minimal chat-completion call shared by the RAG pipeline.
 
-    Phase 7 wraps this with retries, timeouts, provider fallback, and cost
-    tracking — every module should call through here (not the OpenAI SDK
-    directly) so that wrapping only has to happen in one place later.
+    Phase 7 wraps this with retries, timeouts, provider fallback — every
+    module should call through here (not the OpenAI SDK directly) so that
+    wrapping only has to happen in one place later. Every call records a
+    trace span with real token usage and cost, not an estimate.
     """
     kwargs: dict = {
         "model": model,
@@ -28,13 +31,21 @@ def chat(
     if reasoning_effort is not None:
         kwargs["reasoning_effort"] = reasoning_effort
 
-    response = _client.chat.completions.create(**kwargs)
-    return response.choices[0].message.content or ""
+    with span("llm_call", model=model) as rec:
+        response = _client.chat.completions.create(**kwargs)
+        rec["tokens_in"] = response.usage.prompt_tokens
+        rec["tokens_out"] = response.usage.completion_tokens
+        rec["cost"] = estimate_cost(model, rec["tokens_in"], rec["tokens_out"])
+        return response.choices[0].message.content or ""
 
 
 def embed(text: str) -> list[float]:
-    response = _client.embeddings.create(input=[text], model=settings.embedding_model)
-    return response.data[0].embedding
+    with span("embedding", model=settings.embedding_model) as rec:
+        response = _client.embeddings.create(input=[text], model=settings.embedding_model)
+        rec["tokens_in"] = response.usage.prompt_tokens
+        rec["tokens_out"] = 0
+        rec["cost"] = estimate_cost(settings.embedding_model, rec["tokens_in"])
+        return response.data[0].embedding
 
 
 def parse_json_response(raw: str):

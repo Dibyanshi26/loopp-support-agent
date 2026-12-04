@@ -8,6 +8,7 @@ export type EventType =
   | "token"
   | "citation"
   | "escalation"
+  | "trace_span"
   | "error"
   | "done";
 

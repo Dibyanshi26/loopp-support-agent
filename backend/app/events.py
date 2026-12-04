@@ -17,6 +17,7 @@ class Event(BaseModel):
         "token",
         "citation",
         "escalation",
+        "trace_span",
         "error",
         "done",
     ]

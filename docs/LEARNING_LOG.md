@@ -118,3 +118,20 @@
 - Interview Qs + my answers:
   - Q: How do you handle the client disconnecting mid-stream? A: Not yet hardened — right now the backend generator keeps running server-side even if the client vanishes (FastAPI's `StreamingResponse` doesn't automatically cancel the generator on disconnect in every case). This is a real gap to revisit in Phase 7 (resilience).
 - Open questions: none new — verified the backend SSE pipeline directly via curl (full event sequence in order), and the frontend builds/renders/type-checks cleanly, but the actual click-through browser test still needs to happen (handed to the user, since I can't interact with a browser directly).
+
+## 2026-12-03 — Phase 6: observability drawer
+- Concepts learned:
+  - A span is one measured unit of work (one LLM call, one tool call) with a start/end time and whatever metadata matters (model, tokens, cost); a trace is the ordered collection of spans for one turn; totals (latency/tokens/cost) are then just aggregates over that collection — nothing more exotic is needed for a single-turn drawer.
+  - The main agent's own LLM calls (tool-selection, reasoning) happen through LangChain's `ChatOpenAI`, which is a *separate* code path from the RAG pipeline's direct OpenAI calls (`app/llm/client.py`) — capturing both required two different mechanisms (a shared tracer module, plus a LangChain callback handler for the agent's calls specifically). Missing either one would have badly undercounted cost, since the agent's own reasoning calls turned out to be the larger share of tokens for a typical multi-tool-call turn.
+  - `contextvars` are the textbook-correct tool for "current request" implicit state in async Python, but they deliberately isolate context across thread hops — which made them actively wrong here, since FastAPI dispatches a streaming sync generator's steps through a threadpool. Verified this failure directly (spans came back empty) before concluding a plain global was actually the right fix, not a hack — confirmed by testing the real execution path, not just a direct function call.
+  - LangChain's streaming vs non-streaming chat calls expose token usage differently: non-streaming puts it on `response.llm_output`; streaming leaves that `None` and puts usage on the final message's `usage_metadata` instead. Found this directly by comparing `.invoke()` vs `.stream()` output side by side, not assumed.
+- What was built (files):
+  - `app/observability/pricing.py` — verified live pricing for all 3 models in use (not from memory)
+  - `app/observability/tracer.py` — span recording + per-turn summarize()
+  - `app/observability/langchain_callback.py` — captures the agent's own LLM calls specifically
+  - Instrumented `app/llm/client.py` (every chat/embed call), `app/tools/tool_defs.py` (every tool call), `app/agent/graph.py` (the callback handler)
+  - `trace_span` event added to the SSE protocol; `frontend/components/ObservabilityDrawer.tsx` renders it as a collapsible per-turn summary + span table
+- Interview Qs + my answers:
+  - Q: How accurate is your cost estimate? A: As accurate as the pricing table is current (checked live, dated in the file) and as complete as the span coverage is — every actual OpenAI call in this turn is captured (agent reasoning, rerank, draft, verify, embedding), so for this project it's a real sum, not a rough estimate. It would under-count if a future code path called the OpenAI SDK directly instead of going through `app/llm/client.py` or the traced `ChatOpenAI` instance.
+- Open questions:
+  - The tracer's plain-global design (see `docs/DEBUG.md`) is explicitly not safe for concurrent requests — fine for this demo's scale, but would need a real per-request-scoped store before handling simultaneous conversations reliably.

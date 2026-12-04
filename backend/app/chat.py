@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from app.agent.graph import build_agent
 from app.agent.session import AgentSession
 from app.events import Event, make_event
+from app.observability.tracer import start_trace, summarize
 
 # In-memory session store. Phase 9 replaces this with Postgres-backed shared
 # memory (chat <-> voice); this is enough for Phase 5's own scope (the
@@ -37,6 +38,7 @@ def _extract_text(content) -> str:
 def stream_chat_turn(session_id: str, turn_id: str, user_message: str) -> Iterator[Event]:
     session = _get_session(session_id)
     session["messages"].append({"role": "user", "content": user_message})
+    trace = start_trace()
 
     yield make_event("step_start", turn_id, label="Thinking…")
 
@@ -54,13 +56,9 @@ def stream_chat_turn(session_id: str, turn_id: str, user_message: str) -> Iterat
                     tool_calls = getattr(msg, "tool_calls", None)
                     if node_name != "tools" and tool_calls:
                         for tc in tool_calls:
-                            yield make_event(
-                                "tool_call", turn_id, name=tc["name"], args=tc["args"]
-                            )
+                            yield make_event("tool_call", turn_id, name=tc["name"], args=tc["args"])
                     if msg.__class__.__name__ == "ToolMessage":
-                        yield make_event(
-                            "tool_result", turn_id, name=msg.name, result=msg.content
-                        )
+                        yield make_event("tool_result", turn_id, name=msg.name, result=msg.content)
                         if msg.name == "fetch_tier_docs" and '"citations"' in msg.content:
                             try:
                                 parsed = json.loads(msg.content)
@@ -89,6 +87,7 @@ def stream_chat_turn(session_id: str, turn_id: str, user_message: str) -> Iterat
         yield make_event("escalation", turn_id)
 
     yield make_event("step_end", turn_id, label="Done")
+    yield make_event("trace_span", turn_id, **summarize(trace))
     yield make_event("done", turn_id)
 
     # Keep conversation history for the next turn. NOTE: only user/assistant
@@ -97,6 +96,4 @@ def stream_chat_turn(session_id: str, turn_id: str, user_message: str) -> Iterat
     # session.py), not via message replay. Full transcript-accurate memory
     # across turns is Phase 9's job.
     if final_ai_message is not None:
-        session["messages"].append(
-            {"role": "assistant", "content": _extract_text(final_ai_message.content)}
-        )
+        session["messages"].append({"role": "assistant", "content": _extract_text(final_ai_message.content)})

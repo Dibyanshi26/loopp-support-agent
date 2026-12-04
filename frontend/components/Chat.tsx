@@ -3,12 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import { streamChat } from "@/lib/sseClient";
 import StepStatus, { type Step, toolLabel } from "@/components/StepStatus";
+import ObservabilityDrawer from "@/components/ObservabilityDrawer";
+import type { TraceSummary } from "@/lib/trace";
 
 interface Message {
   role: "user" | "assistant";
   content: string;
   citations?: string[];
   escalated?: boolean;
+  trace?: TraceSummary;
 }
 
 function newId() {
@@ -42,6 +45,7 @@ export default function Chat() {
     let assistantText = "";
     const citations: string[] = [];
     let escalated = false;
+    let trace: TraceSummary | undefined;
     const stepByTool: Record<string, string> = {};
 
     try {
@@ -77,6 +81,10 @@ export default function Chat() {
             escalated = true;
             break;
           }
+          case "trace_span": {
+            trace = event.data as unknown as TraceSummary;
+            break;
+          }
           default:
             break;
         }
@@ -87,7 +95,7 @@ export default function Chat() {
 
     setMessages((prev) => [
       ...prev,
-      { role: "assistant", content: assistantText, citations, escalated },
+      { role: "assistant", content: assistantText, citations, escalated, trace },
     ]);
     setStreamingText("");
     setIsStreaming(false);
@@ -128,6 +136,7 @@ export default function Chat() {
                 ))}
               </div>
             )}
+            {m.trace && <ObservabilityDrawer trace={m.trace} />}
           </div>
         ))}
 
