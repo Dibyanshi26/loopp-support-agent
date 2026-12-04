@@ -198,11 +198,12 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
       // copy, since bytes.buffer could in principle be reused/inspected
       // afterward and a detached buffer would throw on reuse.
       const buffer = await audioContext.decodeAudioData(bytes.buffer.slice(0));
-      const source = audioContext.createBufferSource();
-      source.buffer = buffer;
-      source.connect(audioContext.destination);
-      currentSourceRef.current = source;
-      source.start();
+      // Scheduled through the same gapless queue as the streamed response
+      // (see scheduleBuffer below) — filler/narration phrases can now fire
+      // multiple times per turn (one per tool call), so without shared
+      // scheduling, two arriving close together would overlap instead of
+      // playing back-to-back.
+      scheduleBuffer(audioContext, buffer);
     } catch (err) {
       // Surfaced, not swallowed — if this is still broken, the browser
       // console will show exactly why (e.g. a decode error) instead of just
@@ -239,13 +240,20 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
     const buffer = audioContext.createBuffer(1, sampleCount, RESPONSE_SAMPLE_RATE);
     buffer.getChannelData(0).set(float32);
 
+    scheduleBuffer(audioContext, buffer);
+  }
+
+  /** Shared by playAudio (filler/narration, mp3-decoded) and playPCMChunk
+   * (the streamed response, raw PCM) — once either has produced a decoded
+   * AudioBuffer, scheduling it is identical regardless of source format.
+   * Schedules back-to-back with whatever's already queued, not "now" — that
+   * keeps everything gapless even when clips arrive at an uneven pace
+   * (narration phrases especially, which fire asynchronously per tool call). */
+  function scheduleBuffer(audioContext: AudioContext, buffer: AudioBuffer) {
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
     source.connect(audioContext.destination);
 
-    // Schedule back-to-back with whatever's already queued, not "now" — that
-    // keeps chunks gapless even though each one arrives over the network at
-    // a slightly uneven pace.
     const startAt = Math.max(audioContext.currentTime, nextPlayTimeRef.current);
     source.start(startAt);
     nextPlayTimeRef.current = startAt + buffer.duration;

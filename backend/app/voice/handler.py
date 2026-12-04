@@ -27,6 +27,19 @@ FILLER_PHRASES = [
     "Give me just a second.",
 ]
 
+# Spoken as each tool call fires, not just once at the start — a multi-tool
+# turn can take 15+ seconds; without this, there's one filler phrase and
+# then dead air for the rest, which reads as broken rather than working.
+# CLAUDE.md's own voice design calls for exactly this ("tool progress is
+# spoken briefly"). Keyed by tool name; unknown tools get a generic phrase.
+TOOL_NARRATIONS = {
+    "verify_identity": "Verifying your identity...",
+    "get_subscription": "Checking your subscription...",
+    "fetch_tier_docs": "Searching our policies...",
+    "execute_action": "Processing that now...",
+    "escalate_to_human": "Connecting you with a specialist...",
+}
+
 
 def _extract_text(content) -> str:
     if isinstance(content, str):
@@ -71,13 +84,14 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
         except WebSocketDisconnect:
             pass
 
-    async def send_filler():
+    async def speak_filler(phrase: str, span_name: str):
         """Fires concurrently with agent processing — not awaited before it
-        starts, so it doesn't add to the critical path. Its own small TTS
-        call is traced too (see 'filler_tts' span) so it shows up honestly
-        in the latency breakdown rather than looking like free time."""
-        phrase = random.choice(FILLER_PHRASES)
-        with span("filler_tts"):
+        starts, so it doesn't add to the critical path. Each call's own small
+        TTS call is traced too (see the given span name) so it shows up
+        honestly in the latency breakdown rather than looking like free
+        time. Used both for the initial generic acknowledgement and for
+        per-tool-call progress narration."""
+        with span(span_name):
             audio = await synthesize(phrase)
         await websocket.send_json(
             {"type": "filler", "text": phrase, "data": base64.b64encode(audio).decode("ascii")}
@@ -92,17 +106,45 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
 
         await websocket.send_json({"type": "transcript", "text": transcript, "is_final": True})
         await websocket.send_json({"type": "state", "value": "thinking"})
-        filler_task = asyncio.create_task(send_filler())
+        asyncio.create_task(speak_filler(random.choice(FILLER_PHRASES), "filler_tts"))
 
         session["messages"].append({"role": "user", "content": transcript})
+        agent_text = ""
         with span("agent_invoke"):
-            result = await asyncio.to_thread(session["agent"].invoke, {"messages": session["messages"]})
-        final_message = result["messages"][-1]
-        agent_text = _extract_text(final_message.content)
+            # .stream(stream_mode="updates") instead of .invoke() — lets us
+            # narrate each tool call as it fires (see TOOL_NARRATIONS above),
+            # not just a single phrase followed by silence for the rest of a
+            # multi-tool turn. Synchronous LangGraph iteration, so run it in
+            # a thread — same reason .invoke() was run via asyncio.to_thread
+            # before: it must not block the event loop (which also needs to
+            # keep servicing pump_client_to_stt for interrupts).
+            def run_agent_stream():
+                nonlocal agent_text
+                for update in session["agent"].stream(
+                    {"messages": session["messages"]}, stream_mode="updates"
+                ):
+                    if turn_id in interrupted_turns:
+                        return
+                    for node_name, node_output in update.items():
+                        messages = (node_output or {}).get("messages", [])
+                        for msg in messages:
+                            tool_calls = getattr(msg, "tool_calls", None)
+                            if node_name == "agent" and tool_calls:
+                                for tc in tool_calls:
+                                    phrase = TOOL_NARRATIONS.get(tc["name"], "Working on that...")
+                                    asyncio.run_coroutine_threadsafe(
+                                        speak_filler(phrase, "narration_tts"), loop
+                                    )
+                            elif node_name == "agent" and not tool_calls:
+                                text = _extract_text(msg.content)
+                                if text:
+                                    agent_text = text
+
+            loop = asyncio.get_running_loop()
+            await asyncio.to_thread(run_agent_stream)
         agent_done_at = time.time()
 
         if turn_id in interrupted_turns:
-            filler_task.cancel()
             return  # user already started talking again — discard this turn
 
         session["messages"].append({"role": "assistant", "content": agent_text})
