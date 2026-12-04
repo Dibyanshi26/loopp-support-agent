@@ -4,6 +4,7 @@ loop can be verified without needing an actual browser/mic."""
 
 import asyncio
 import json
+import time
 
 import websockets
 
@@ -28,14 +29,32 @@ async def main():
                 await asyncio.sleep(0.05)
 
         async def receiver():
+            chunk_count = 0
+            first_chunk_at = None
+            thinking_at = None
             try:
                 async for message in ws:
                     if isinstance(message, bytes):
                         print("RECV binary:", len(message), "bytes")
                         continue
                     data = json.loads(message)
-                    if data.get("type") == "audio":
-                        print("RECV audio: base64, decoded bytes =", len(data["data"]) * 3 // 4)
+                    if data.get("type") == "state" and data.get("value") == "thinking":
+                        thinking_at = time.time()
+                        print("RECV:", data)
+                    elif data.get("type") == "audio_chunk":
+                        chunk_count += 1
+                        if first_chunk_at is None:
+                            first_chunk_at = time.time()
+                            delay = (first_chunk_at - thinking_at) if thinking_at else None
+                            print(
+                                f"RECV first audio_chunk (#{chunk_count}), "
+                                f"{len(data['data']) * 3 // 4} bytes, "
+                                f"{delay:.2f}s after 'thinking'"
+                                if delay is not None
+                                else "RECV first audio_chunk"
+                            )
+                    elif data.get("type") == "audio_done":
+                        print(f"RECV audio_done — {chunk_count} total chunks")
                     else:
                         print("RECV:", data)
             except websockets.exceptions.ConnectionClosed:

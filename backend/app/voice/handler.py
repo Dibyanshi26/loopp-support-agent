@@ -1,13 +1,31 @@
 import asyncio
 import base64
 import json
+import logging
+import random
+import time
 import uuid
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from app.observability.tracer import span, start_trace, summarize
 from app.sessions import get_session
 from app.voice.deepgram_stt import DeepgramSTT
-from app.voice.deepgram_tts import synthesize
+from app.voice.deepgram_tts import DeepgramTTSStream, synthesize
+
+logger = logging.getLogger("voice")
+
+# Short, generic acknowledgement spoken immediately after the user finishes
+# talking, while the real agent processing (several seconds, multiple LLM
+# calls) happens in the background — without this, the gap between "I
+# finished speaking" and "the agent starts speaking" can feel like the app
+# is broken rather than just thinking. Picked randomly so repeated turns in
+# one demo don't sound robotic.
+FILLER_PHRASES = [
+    "Let me check that for you.",
+    "One moment, looking into that now.",
+    "Give me just a second.",
+]
 
 
 def _extract_text(content) -> str:
@@ -53,33 +71,75 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
         except WebSocketDisconnect:
             pass
 
+    async def send_filler():
+        """Fires concurrently with agent processing — not awaited before it
+        starts, so it doesn't add to the critical path. Its own small TTS
+        call is traced too (see 'filler_tts' span) so it shows up honestly
+        in the latency breakdown rather than looking like free time."""
+        phrase = random.choice(FILLER_PHRASES)
+        with span("filler_tts"):
+            audio = await synthesize(phrase)
+        await websocket.send_json(
+            {"type": "filler", "text": phrase, "data": base64.b64encode(audio).decode("ascii")}
+        )
+
     async def process_turn(transcript: str):
         nonlocal current_turn_id
         turn_id = uuid.uuid4().hex
         current_turn_id = turn_id
+        trace = start_trace()
+        turn_start = time.time()
 
         await websocket.send_json({"type": "transcript", "text": transcript, "is_final": True})
         await websocket.send_json({"type": "state", "value": "thinking"})
+        filler_task = asyncio.create_task(send_filler())
 
         session["messages"].append({"role": "user", "content": transcript})
-        result = await asyncio.to_thread(session["agent"].invoke, {"messages": session["messages"]})
+        with span("agent_invoke"):
+            result = await asyncio.to_thread(session["agent"].invoke, {"messages": session["messages"]})
         final_message = result["messages"][-1]
         agent_text = _extract_text(final_message.content)
+        agent_done_at = time.time()
 
         if turn_id in interrupted_turns:
+            filler_task.cancel()
             return  # user already started talking again — discard this turn
 
         session["messages"].append({"role": "assistant", "content": agent_text})
         await websocket.send_json({"type": "agent_text", "text": agent_text})
         await websocket.send_json({"type": "state", "value": "speaking"})
 
-        audio_bytes = await synthesize(agent_text)
+        first_chunk_at = None
+        with span("response_tts_stream") as rec:
+            tts_stream = DeepgramTTSStream()
+            await tts_stream.connect()
+            async for chunk in tts_stream.synthesize(agent_text):
+                if turn_id in interrupted_turns:
+                    break  # stop requesting/forwarding further audio immediately
+                if first_chunk_at is None:
+                    first_chunk_at = time.time()
+                    rec["time_to_first_chunk_ms"] = round((first_chunk_at - agent_done_at) * 1000, 1)
+                await websocket.send_json(
+                    {"type": "audio_chunk", "data": base64.b64encode(chunk).decode("ascii")}
+                )
+            await tts_stream.close()
+        tts_done_at = time.time()
 
         if turn_id in interrupted_turns:
-            return  # interrupted while synthesizing — don't send stale audio
+            return  # interrupted mid-stream — client already stopped playback locally
 
-        await websocket.send_json({"type": "audio", "data": base64.b64encode(audio_bytes).decode("ascii")})
+        await websocket.send_json({"type": "audio_done"})
         await websocket.send_json({"type": "state", "value": "listening"})
+
+        summary = summarize(trace)
+        latency_breakdown = {
+            "utterance_end_to_agent_done_ms": round((agent_done_at - turn_start) * 1000, 1),
+            "agent_done_to_audio_ready_ms": round((tts_done_at - agent_done_at) * 1000, 1),
+            "total_utterance_end_to_audio_ms": round((tts_done_at - turn_start) * 1000, 1),
+            **summary,
+        }
+        logger.info("voice turn %s latency: %s", turn_id, latency_breakdown)
+        await websocket.send_json({"type": "trace_span", **latency_breakdown})
 
     async def pump_stt_to_agent():
         # Flux's "transcript" field is the cumulative text for the current

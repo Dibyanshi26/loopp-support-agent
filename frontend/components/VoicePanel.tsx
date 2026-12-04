@@ -12,18 +12,32 @@ type VoiceState = "idle" | "listening" | "thinking" | "speaking" | "error";
 const INTERRUPT_VOLUME_THRESHOLD = 0.08;
 const INTERRUPT_FRAMES_REQUIRED = 4;
 
+// Must match app/voice/deepgram_tts.py's SPEAK_WS_URL sample_rate param —
+// the main agent response streams as raw PCM16 at this rate (not a
+// self-describing container format like mp3, so there's no header to read
+// the rate from; both sides just need to agree).
+const RESPONSE_SAMPLE_RATE = 24000;
+
 export default function VoicePanel({ sessionId }: { sessionId: string }) {
   const [state, setState] = useState<VoiceState>("idle");
   const [interimText, setInterimText] = useState("");
   const [transcript, setTranscript] = useState<{ role: "user" | "agent"; text: string }[]>([]);
   const [level, setLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [fillerLabel, setFillerLabel] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const currentSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  // Gapless chunk playback for the streamed response: each PCM chunk is
+  // scheduled to start exactly when the previous one ends, rather than
+  // waiting for a "please play now" moment per chunk (which would leave
+  // gaps). scheduledSourcesRef holds every source still playing/queued so
+  // interrupt() can stop all of them, not just the most recent one.
+  const nextPlayTimeRef = useRef(0);
+  const scheduledSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   // Set when the user interrupts; cleared when the next turn starts
   // ("thinking"). Guards against a race where the server already sent
   // agent_text/audio for the turn being interrupted before our interrupt
@@ -109,6 +123,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
     text?: string;
     is_final?: boolean;
     data?: string;
+    [key: string]: unknown;
   }) {
     switch (data.type) {
       case "state":
@@ -118,6 +133,10 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
         }
         if (data.value === "thinking") {
           suppressResponseRef.current = false; // a new turn has started
+          // Previous turn's scheduled sources have long finished playing by
+          // now — drop the references so the array doesn't grow unbounded
+          // over a long session.
+          scheduledSourcesRef.current = [];
         }
         break;
       case "transcript":
@@ -128,15 +147,30 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
           setInterimText(data.text ?? "");
         }
         break;
+      case "filler":
+        // Plays immediately, doesn't go in the permanent transcript — it's
+        // an acknowledgement ("let me check that"), not part of the actual
+        // answer, and shouldn't clutter conversation history.
+        if (!suppressResponseRef.current) {
+          setFillerLabel(data.text ?? null);
+          playAudio(data.data ?? "");
+        }
+        break;
       case "agent_text":
+        setFillerLabel(null);
         if (!suppressResponseRef.current) {
           setTranscript((prev) => [...prev, { role: "agent", text: data.text ?? "" }]);
         }
         break;
-      case "audio":
+      case "audio_chunk":
         if (!suppressResponseRef.current) {
-          playAudio(data.data ?? "");
+          playPCMChunk(data.data ?? "");
         }
+        break;
+      case "audio_done":
+        break;
+      case "trace_span":
+        console.log("[voice latency]", data);
         break;
       default:
         break;
@@ -178,8 +212,57 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
     }
   }
 
+  function playPCMChunk(base64: string) {
+    const audioContext = audioContextRef.current;
+    if (!audioContext) {
+      console.error("playPCMChunk: no AudioContext available");
+      return;
+    }
+    if (audioContext.state !== "running") {
+      audioContext.resume();
+    }
+
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+    // Raw PCM16 little-endian samples (Deepgram's "linear16" encoding) —
+    // not a container format, so no decodeAudioData here; convert each
+    // 16-bit sample to the [-1, 1] float range Web Audio buffers expect.
+    const sampleCount = Math.floor(bytes.length / 2);
+    const view = new DataView(bytes.buffer);
+    const float32 = new Float32Array(sampleCount);
+    for (let i = 0; i < sampleCount; i++) {
+      float32[i] = view.getInt16(i * 2, /* littleEndian */ true) / 0x8000;
+    }
+
+    const buffer = audioContext.createBuffer(1, sampleCount, RESPONSE_SAMPLE_RATE);
+    buffer.getChannelData(0).set(float32);
+
+    const source = audioContext.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audioContext.destination);
+
+    // Schedule back-to-back with whatever's already queued, not "now" — that
+    // keeps chunks gapless even though each one arrives over the network at
+    // a slightly uneven pace.
+    const startAt = Math.max(audioContext.currentTime, nextPlayTimeRef.current);
+    source.start(startAt);
+    nextPlayTimeRef.current = startAt + buffer.duration;
+    scheduledSourcesRef.current.push(source);
+    currentSourceRef.current = source; // kept for compatibility, not used to stop playback anymore
+  }
+
   function interrupt() {
-    currentSourceRef.current?.stop();
+    for (const source of scheduledSourcesRef.current) {
+      try {
+        source.stop();
+      } catch {
+        // Already finished playing naturally — stopping it again just throws, ignore.
+      }
+    }
+    scheduledSourcesRef.current = [];
+    nextPlayTimeRef.current = 0;
     currentSourceRef.current = null;
     suppressResponseRef.current = true;
     wsRef.current?.send(JSON.stringify({ type: "interrupt" }));
@@ -228,6 +311,8 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
     streamRef.current = null;
     audioContextRef.current = null;
     analyserRef.current = null;
+    scheduledSourcesRef.current = [];
+    nextPlayTimeRef.current = 0;
     setState("idle");
   }
 
@@ -284,6 +369,9 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
           </p>
         ))}
         {interimText && <p className="text-neutral-400 italic">You: {interimText}</p>}
+        {fillerLabel && state === "thinking" && (
+          <p className="text-neutral-400 italic">Agent: {fillerLabel}</p>
+        )}
       </div>
 
       {state === "speaking" && (
