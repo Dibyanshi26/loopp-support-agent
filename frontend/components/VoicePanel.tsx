@@ -18,11 +18,25 @@ const INTERRUPT_FRAMES_REQUIRED = 4;
 // the rate from; both sides just need to agree).
 const RESPONSE_SAMPLE_RATE = 24000;
 
+function newId() {
+  return Math.random().toString(36).slice(2);
+}
+
 export default function VoicePanel({ sessionId }: { sessionId: string }) {
   const [state, setState] = useState<VoiceState>("idle");
   const [interimText, setInterimText] = useState("");
   const [transcript, setTranscript] = useState<{ role: "user" | "agent"; text: string }[]>([]);
   const [level, setLevel] = useState(0);
+  // The FIRST "Start voice" click shares `sessionId` with chat, so identity
+  // verified in chat carries over without re-verifying (the explicit Phase 9
+  // requirement). But every click AFTER an "End voice" generates a genuinely
+  // new session — confirmed via live testing that without this, ending and
+  // restarting voice kept remembering the previous customer (their verified
+  // identity, their subscription answers) indefinitely, since the backend's
+  // session store is keyed purely by session_id with no concept of "this
+  // voice connection ended, start fresh."
+  const voiceSessionIdRef = useRef<string | null>(null);
+  const hasEndedBeforeRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [fillerLabel, setFillerLabel] = useState<string | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
@@ -65,6 +79,16 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
 
   async function start() {
     setError(null);
+
+    if (hasEndedBeforeRef.current) {
+      voiceSessionIdRef.current = newId(); // fresh conversation, not a resume
+      setTranscript([]);
+      setInterimText("");
+      setFillerLabel(null);
+    } else {
+      voiceSessionIdRef.current = sessionId; // first-ever start: share chat's session
+    }
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -94,7 +118,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
       wsRef.current = ws;
 
       ws.onopen = () => {
-        ws.send(JSON.stringify({ type: "start", session_id: sessionId }));
+        ws.send(JSON.stringify({ type: "start", session_id: voiceSessionIdRef.current }));
       };
 
       worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
@@ -332,6 +356,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
     analyserRef.current = null;
     scheduledSourcesRef.current = [];
     nextPlayTimeRef.current = 0;
+    hasEndedBeforeRef.current = true; // next start() gets a fresh session, not a resume
     setState("idle");
   }
 
