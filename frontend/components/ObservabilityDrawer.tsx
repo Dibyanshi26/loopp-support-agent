@@ -18,9 +18,9 @@ export default function ObservabilityDrawer({ trace }: { trace: TraceSummary }) 
     <div className="mt-1.5 text-xs">
       <button
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1.5 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300"
+        className="flex items-center gap-1.5 text-neutral-500 hover:text-neutral-300 transition-colors"
       >
-        <span>{open ? "▾" : "▸"}</span>
+        <span className="text-neutral-600">{open ? "▾" : "▸"}</span>
         <span>
           {fmtMs(trace.total_latency_ms)} · {trace.total_tokens_in + trace.total_tokens_out} tokens ·{" "}
           {fmtCost(trace.total_cost)}
@@ -28,32 +28,32 @@ export default function ObservabilityDrawer({ trace }: { trace: TraceSummary }) 
       </button>
 
       {open && (
-        <div className="mt-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 overflow-hidden">
+        <div className="mt-1.5 rounded-xl border border-neutral-800 overflow-hidden">
           <table className="w-full text-left">
-            <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-500">
+            <thead className="bg-neutral-900 text-neutral-500">
               <tr>
-                <th className="px-2 py-1 font-medium">Span</th>
-                <th className="px-2 py-1 font-medium">Model</th>
-                <th className="px-2 py-1 font-medium text-right">In</th>
-                <th className="px-2 py-1 font-medium text-right">Out</th>
-                <th className="px-2 py-1 font-medium text-right">Cost</th>
-                <th className="px-2 py-1 font-medium text-right">Time</th>
+                <th className="px-2.5 py-1.5 font-medium">Span</th>
+                <th className="px-2.5 py-1.5 font-medium">Model</th>
+                <th className="px-2.5 py-1.5 font-medium text-right">In</th>
+                <th className="px-2.5 py-1.5 font-medium text-right">Out</th>
+                <th className="px-2.5 py-1.5 font-medium text-right">Cost</th>
+                <th className="px-2.5 py-1.5 font-medium text-right">Time</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="bg-neutral-900/40">
               {trace.spans.map((s, i) => (
-                <tr key={i} className="border-t border-neutral-100 dark:border-neutral-800">
-                  <td className="px-2 py-1 text-neutral-700 dark:text-neutral-300">
+                <tr key={i} className="border-t border-neutral-800">
+                  <td className="px-2.5 py-1.5 text-neutral-300">
                     {s.name}
                     {s.action ? ` (${s.action})` : ""}
                   </td>
-                  <td className="px-2 py-1 text-neutral-500">{s.model ?? "—"}</td>
-                  <td className="px-2 py-1 text-right text-neutral-500">{s.tokens_in ?? "—"}</td>
-                  <td className="px-2 py-1 text-right text-neutral-500">{s.tokens_out ?? "—"}</td>
-                  <td className="px-2 py-1 text-right text-neutral-500">
+                  <td className="px-2.5 py-1.5 text-neutral-500">{s.model ?? "—"}</td>
+                  <td className="px-2.5 py-1.5 text-right text-neutral-500">{s.tokens_in ?? "—"}</td>
+                  <td className="px-2.5 py-1.5 text-right text-neutral-500">{s.tokens_out ?? "—"}</td>
+                  <td className="px-2.5 py-1.5 text-right text-neutral-500">
                     {s.cost ? fmtCost(s.cost) : "—"}
                   </td>
-                  <td className="px-2 py-1 text-right text-neutral-500">{fmtMs(s.duration_ms)}</td>
+                  <td className="px-2.5 py-1.5 text-right text-neutral-500">{fmtMs(s.duration_ms)}</td>
                 </tr>
               ))}
             </tbody>

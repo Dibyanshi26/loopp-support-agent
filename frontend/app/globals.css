@@ -1,1 +1,20 @@
 @import "tailwindcss";
+
+/* Tailwind v4 defaults `dark:` to the `prefers-color-scheme` media query —
+   this app forces a single dark "product" look for every viewer (see
+   layout.tsx's `className="dark"` on <html>) rather than following system
+   preference, so `dark:` needs to key off that class instead. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+}
+
+body {
+  background-image: radial-gradient(
+    ellipse 80% 50% at 50% -10%,
+    color-mix(in oklab, var(--color-blue-600) 18%, transparent),
+    transparent
+  );
+  background-repeat: no-repeat;
+}

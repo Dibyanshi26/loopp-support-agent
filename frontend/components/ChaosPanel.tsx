@@ -24,7 +24,10 @@ export default function ChaosPanel() {
   }
 
   return (
-    <div className="px-4 py-2 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap gap-2">
+    <div className="rounded-xl border border-neutral-800 bg-neutral-900/40 px-3 py-2.5 flex flex-wrap items-center gap-2">
+      <span className="text-[11px] font-medium uppercase tracking-wide text-neutral-500 pr-1">
+        Chaos testing
+      </span>
       {FLAGS.map((f) => (
         <button
           key={f.key}
@@ -32,8 +35,8 @@ export default function ChaosPanel() {
           className={
             "text-xs px-2.5 py-1 rounded-full border transition-colors " +
             (armed[f.key]
-              ? "bg-amber-100 border-amber-300 text-amber-800 dark:bg-amber-900/40 dark:border-amber-700 dark:text-amber-300"
-              : "border-neutral-300 dark:border-neutral-700 text-neutral-500 hover:border-neutral-400")
+              ? "bg-amber-900/40 border-amber-700 text-amber-300"
+              : "border-neutral-700 text-neutral-400 hover:border-neutral-600 hover:text-neutral-300")
           }
         >
           {armed[f.key] ? `${f.label} — armed` : f.label}

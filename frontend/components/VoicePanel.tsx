@@ -351,25 +351,27 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
   };
 
   return (
-    <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 flex flex-col gap-3">
+    <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 p-4 flex flex-col gap-3 shadow-xl shadow-black/20">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+        <span className="text-sm font-medium text-neutral-300 flex items-center gap-1.5">
+          {state === "listening" && <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />}
+          {state === "speaking" && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />}
           {stateLabel[state]}
         </span>
         <button
           onClick={state === "idle" ? start : stop}
           className={
-            "text-xs px-3 py-1.5 rounded-full font-medium " +
+            "text-xs px-3.5 py-1.5 rounded-full font-medium transition-colors " +
             (state === "idle"
-              ? "bg-blue-600 text-white"
-              : "bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300")
+              ? "bg-blue-600 hover:bg-blue-500 text-white"
+              : "bg-neutral-800 text-neutral-300 border border-neutral-700 hover:border-neutral-600")
           }
         >
           {state === "idle" ? "Start voice" : "End voice"}
         </button>
       </div>
 
-      {error && <p className="text-xs text-red-600">{error}</p>}
+      {error && <p className="text-xs text-red-400">{error}</p>}
 
       {state !== "idle" && (
         <div className="flex items-center gap-0.5 h-8">
@@ -387,7 +389,7 @@ export default function VoicePanel({ sessionId }: { sessionId: string }) {
 
       <div className="flex flex-col gap-1.5 max-h-80 overflow-y-auto text-sm">
         {transcript.map((t, i) => (
-          <p key={i} className={t.role === "user" ? "text-neutral-900 dark:text-neutral-100" : "text-neutral-500"}>
+          <p key={i} className={t.role === "user" ? "text-neutral-100" : "text-neutral-500"}>
             <span className="font-medium">{t.role === "user" ? "You: " : "Agent: "}</span>
             {t.text}
           </p>
