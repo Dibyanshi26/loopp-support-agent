@@ -10,16 +10,17 @@ export type VoiceState = "idle" | "listening" | "thinking" | "speaking" | "error
 
 // A few consecutive loud frames while the agent is speaking means "the user
 // is actually talking over it", not a single noise spike or a mic blip.
-// This value is now based on real measured data, not a guess: with
-// echoCancellation/noiseSuppression/autoGainControl all disabled (raw mic
-// signal), a live attempt showed baseline noise at ~0.003-0.009 and actual
-// speech peaking at 0.017-0.053 across 4+ consecutive frames each time —
-// a clean, well-separated signal. Earlier attempts with any of those three
-// constraints enabled crushed real speech down into the 0.000-0.008 range,
-// indistinguishable from silence, regardless of threshold — the processing
-// itself was the problem, not the number.
+// Threshold is based on real measured data (headphones, raw signal):
+// baseline ~0.003-0.009, real speech peaking 0.017-0.053. Without
+// headphones, the agent's own voice leaking into the mic from speakers can
+// also cross this threshold briefly — raised the required consecutive
+// frames (2 -> 4, roughly 65ms of audio at 60fps) so a short self-leakage
+// blip doesn't count, while a deliberate multi-word interrupt phrase
+// ("Wait, hold on—") still comfortably sustains long enough to trigger.
+// Lowering system output volume during playback-without-headphones
+// further widens the margin between self-leakage and a real interruption.
 const INTERRUPT_VOLUME_THRESHOLD = 0.02;
-const INTERRUPT_FRAMES_REQUIRED = 2;
+const INTERRUPT_FRAMES_REQUIRED = 4;
 
 // Must match app/voice/deepgram_tts.py's SPEAK_WS_URL sample_rate param —
 // the main agent response streams as raw PCM16 at this rate (not a
