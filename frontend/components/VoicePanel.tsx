@@ -10,18 +10,17 @@ export type VoiceState = "idle" | "listening" | "thinking" | "speaking" | "error
 
 // A few consecutive loud frames while the agent is speaking means "the user
 // is actually talking over it", not a single noise spike or a mic blip.
-// First dropped from 0.08 to 0.04 — still not sensitive enough on a live
-// retest (no headphones): the user spoke over the agent and it kept
-// talking. getUserMedia's echoCancellation processes the mic signal before
-// it ever reaches our AnalyserNode, and without headphones it can suppress
-// genuine near-end speech during simultaneous playback almost as much as
-// it suppresses the agent's own echo — so the *actual* level reaching the
-// analyser while talking over the agent may be much lower than normal
-// conversational volume would suggest. Dropped aggressively further rather
-// than guessing a third moderate value blind. If this still isn't enough,
-// check the console.debug log below for the real rms values during an
-// actual attempt — that's real data instead of another guess.
-const INTERRUPT_VOLUME_THRESHOLD = 0.015;
+// Confirmed via real console.log data from a live attempt (no headphones):
+// rms never exceeded ~0.008 even while the user was actively trying to
+// talk over the agent — that's indistinguishable from ambient noise, and
+// no threshold value can fix a signal that isn't there. Root cause: with
+// `echoCancellation: true` below, Chrome's AEC suppresses most signal
+// during "double-talk" (both near-end and far-end audio present at once),
+// and that suppression hits genuine near-end speech almost as hard as it
+// hits the agent's own echo. Disabling echoCancellation (see getUserMedia
+// call) restores real volume levels, so the threshold goes back up to a
+// normal-speech range instead of chasing an artificially crushed signal.
+const INTERRUPT_VOLUME_THRESHOLD = 0.06;
 const INTERRUPT_FRAMES_REQUIRED = 2;
 
 // Must match app/voice/deepgram_tts.py's SPEAK_WS_URL sample_rate param —
@@ -138,7 +137,13 @@ const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoiceP
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        // echoCancellation disabled on purpose — see INTERRUPT_VOLUME_
+        // THRESHOLD's comment above. Safe without it: mic audio is only
+        // ever forwarded to the server while state !== "speaking" (the
+        // worklet's onmessage guard below), so there's never a moment
+        // where simultaneous agent+mic audio actually reaches STT — the
+        // one scenario AEC would have mattered for here.
+        audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true },
       });
       streamRef.current = stream;
 
