@@ -113,6 +113,18 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
                     if data.get("type") == "interrupt" and current_turn_id:
                         interrupted_turns.add(current_turn_id)
                         await websocket.send_json({"type": "state", "value": "listening"})
+                    elif data.get("type") == "text_input" and data.get("text"):
+                        # Typed input during an active voice session (e.g. an
+                        # email address that's error-prone to dictate) — goes
+                        # through the exact same process_turn() a spoken
+                        # EndOfTurn transcript does, so the reply is spoken
+                        # aloud via TTS like any other turn, not silently
+                        # text-only. Found via live testing: typing while on
+                        # the voice tab was going through the separate chat
+                        # (SSE) pipeline entirely, bypassing the voice
+                        # session's TTS — confirmed as a real gap, not
+                        # intended behavior.
+                        asyncio.create_task(process_turn(data["text"]))
         except (WebSocketDisconnect, WebSocketDisconnected):
             pass
 

@@ -5,7 +5,7 @@ import { streamChat } from "@/lib/sseClient";
 import StepStatus, { type Step, toolLabel } from "@/components/StepStatus";
 import NavRail from "@/components/NavRail";
 import ActivityDrawer from "@/components/ActivityDrawer";
-import VoicePanel, { type VoiceState } from "@/components/VoicePanel";
+import VoicePanel, { type VoiceState, type VoicePanelHandle } from "@/components/VoicePanel";
 import type { TraceSummary } from "@/lib/trace";
 
 type Channel = "chat" | "voice";
@@ -66,6 +66,7 @@ export default function AppShell() {
   const [interimVoiceText, setInterimVoiceText] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const conversationEndRef = useRef<HTMLDivElement | null>(null);
+  const voicePanelRef = useRef<VoicePanelHandle | null>(null);
 
   // Generated client-side after mount (not in a ref initializer, not in
   // useState's initializer) — Next.js's Cache Components prerendering flags
@@ -82,7 +83,23 @@ export default function AppShell() {
     conversationEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, streamingText, interimVoiceText, steps]);
 
-  async function send() {
+  // The composer is shared by both modes. If a voice session is actually
+  // active, typed input goes through that session's own WebSocket instead
+  // of the separate text-chat pipeline below, so the reply comes back
+  // spoken via TTS like any other voice turn — found via live testing that
+  // it was silently going through the text-only path instead, even while
+  // on the voice tab with a live session running.
+  function submit() {
+    const text = input.trim();
+    if (!text || isStreaming) return;
+    if (mode === "voice" && voicePanelRef.current?.sendTypedText(text)) {
+      setInput("");
+      return;
+    }
+    sendChat();
+  }
+
+  async function sendChat() {
     const text = input.trim();
     if (!text || isStreaming) return;
 
@@ -221,6 +238,7 @@ export default function AppShell() {
             {mode === "voice" && sessionId && (
               <div className="pt-4 shrink-0">
                 <VoicePanel
+                  ref={voicePanelRef}
                   sessionId={sessionId}
                   onUserFinal={handleVoiceUserFinal}
                   onInterimChange={setInterimVoiceText}
@@ -331,7 +349,7 @@ export default function AppShell() {
               className="shrink-0 border-t border-line py-3 flex gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                send();
+                submit();
               }}
             >
               <input

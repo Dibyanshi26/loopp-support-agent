@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { TraceSummary } from "@/lib/trace";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -49,15 +49,21 @@ interface VoicePanelProps {
   onTrace: (trace: TraceSummary) => void;
 }
 
-export default function VoicePanel({
-  sessionId,
-  onUserFinal,
-  onInterimChange,
-  onAgentText,
-  onFillerChange,
-  onVoiceStateChange,
-  onTrace,
-}: VoicePanelProps) {
+// Lets the parent (AppShell) forward typed composer input through this
+// voice session's own WebSocket, instead of the separate text-chat
+// pipeline — found via live testing that typing while voice was active
+// silently skipped the TTS reply entirely, since it went through a
+// completely different transport. See backend/app/voice/handler.py's
+// "text_input" message type, which runs it through the identical
+// process_turn() a spoken utterance would.
+export interface VoicePanelHandle {
+  sendTypedText: (text: string) => boolean; // false if there's no active session to send through
+}
+
+const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoicePanel(
+  { sessionId, onUserFinal, onInterimChange, onAgentText, onFillerChange, onVoiceStateChange, onTrace },
+  ref,
+) {
   const [state, setState] = useState<VoiceState>("idle");
   const [level, setLevel] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
@@ -108,6 +114,18 @@ export default function VoicePanel({
   useEffect(() => {
     isMutedRef.current = isMuted;
   }, [isMuted]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      sendTypedText: (text: string) => {
+        if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
+        wsRef.current.send(JSON.stringify({ type: "text_input", text }));
+        return true;
+      },
+    }),
+    [],
+  );
 
   async function start() {
     setError(null);
@@ -466,4 +484,6 @@ export default function VoicePanel({
       )}
     </div>
   );
-}
+});
+
+export default VoicePanel;
