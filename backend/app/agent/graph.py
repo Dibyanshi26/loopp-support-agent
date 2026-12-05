@@ -1,7 +1,7 @@
 from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 
-from app.agent.prompts import SYSTEM_PROMPT_V1
+from app.agent.prompts import SYSTEM_PROMPT_V2
 from app.agent.session import AgentSession
 from app.config import settings
 from app.observability.langchain_callback import TracingCallbackHandler
@@ -34,5 +34,5 @@ def build_agent(session: AgentSession):
     return create_react_agent(
         model=model,
         tools=tools,
-        prompt=SYSTEM_PROMPT_V1,
+        prompt=SYSTEM_PROMPT_V2,
     )
