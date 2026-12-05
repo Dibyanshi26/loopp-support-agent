@@ -302,7 +302,14 @@ export default function AppShell() {
                 <div className="flex items-start gap-3">
                   <div className="h-7 w-7 shrink-0" aria-hidden="true" />
                   <div className="min-w-0 flex-1">
-                    <StepStatus steps={steps} />
+                    {/* Only the current step, not the whole history — reads
+                        like standard chatbot "typing: doing X" status that
+                        replaces itself, rather than an accumulating
+                        checklist. The full history still lives in the
+                        Activity drawer's Steps tab (see `steps` passed to
+                        ActivityDrawer below), which is where reviewing the
+                        whole sequence after the fact is actually useful. */}
+                    <StepStatus steps={steps.slice(-1)} />
                   </div>
                 </div>
               )}
