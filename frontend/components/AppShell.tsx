@@ -165,6 +165,25 @@ export default function AppShell() {
     setIsStreaming(false);
   }
 
+  // Starts a genuinely fresh, unverified session without a page reload —
+  // added because testing different mock customers (Alice, then Bruno,
+  // then Bruno again over voice) otherwise required reloading the browser
+  // each time, since identity is tied to session_id for the lifetime of the
+  // page. Ends any live voice connection first so it doesn't keep running
+  // against the old (now-abandoned) session_id.
+  function startNewSession() {
+    voicePanelRef.current?.reset();
+    setSessionId(newId());
+    setMode("chat");
+    setMessages([]);
+    setSteps([]);
+    setTrace(null);
+    setStreamingText("");
+    setInterimVoiceText("");
+    setInput("");
+    setIsStreaming(false);
+  }
+
   function handleVoiceUserFinal(text: string) {
     setMessages((prev) => [...prev, { id: newId(), role: "user", channel: "voice", content: text }]);
     setSteps([]); // a new turn is starting
@@ -219,6 +238,16 @@ export default function AppShell() {
                 </button>
               ))}
             </div>
+
+            <button
+              onClick={startNewSession}
+              className="text-xs px-3.5 py-2 rounded-full border border-line text-faint hover:text-ink hover:border-ink/40 transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/60"
+            >
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+              New chat
+            </button>
 
             <button
               onClick={() => setDrawerOpen((o) => !o)}

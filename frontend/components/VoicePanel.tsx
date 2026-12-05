@@ -56,6 +56,7 @@ interface VoicePanelProps {
 // process_turn() a spoken utterance would.
 export interface VoicePanelHandle {
   sendTypedText: (text: string) => boolean; // false if there's no active session to send through
+  reset: () => void; // ends any active voice session (safe to call when already idle)
 }
 
 const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoicePanel(
@@ -121,6 +122,7 @@ const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoiceP
         wsRef.current.send(JSON.stringify({ type: "text_input", text }));
         return true;
       },
+      reset: stop,
     }),
     [],
   );
