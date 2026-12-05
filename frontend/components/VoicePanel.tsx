@@ -356,7 +356,11 @@ const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoiceP
         // numbers first rather than re-guessing the threshold.
         debugFrameCount += 1;
         if (debugFrameCount % 10 === 0) {
-          console.debug(`[barge-in] rms=${rms.toFixed(3)} threshold=${INTERRUPT_VOLUME_THRESHOLD}`);
+          // console.log, not .debug — Chrome hides "Verbose"/debug-level
+          // messages from the console by default, which made this log
+          // invisible to a non-technical user without them knowing to flip
+          // a DevTools filter setting. console.log is always shown.
+          console.log(`[barge-in] rms=${rms.toFixed(3)} threshold=${INTERRUPT_VOLUME_THRESHOLD}`);
         }
         if (rms > INTERRUPT_VOLUME_THRESHOLD) {
           interruptCounterRef.current += 1;
