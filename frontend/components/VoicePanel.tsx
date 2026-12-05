@@ -10,17 +10,15 @@ export type VoiceState = "idle" | "listening" | "thinking" | "speaking" | "error
 
 // A few consecutive loud frames while the agent is speaking means "the user
 // is actually talking over it", not a single noise spike or a mic blip.
-// Confirmed via real console.log data from a live attempt (no headphones):
-// rms never exceeded ~0.008 even while the user was actively trying to
-// talk over the agent — that's indistinguishable from ambient noise, and
-// no threshold value can fix a signal that isn't there. Root cause: with
-// `echoCancellation: true` below, Chrome's AEC suppresses most signal
-// during "double-talk" (both near-end and far-end audio present at once),
-// and that suppression hits genuine near-end speech almost as hard as it
-// hits the agent's own echo. Disabling echoCancellation (see getUserMedia
-// call) restores real volume levels, so the threshold goes back up to a
-// normal-speech range instead of chasing an artificially crushed signal.
-const INTERRUPT_VOLUME_THRESHOLD = 0.06;
+// This value is now based on real measured data, not a guess: with
+// echoCancellation/noiseSuppression/autoGainControl all disabled (raw mic
+// signal), a live attempt showed baseline noise at ~0.003-0.009 and actual
+// speech peaking at 0.017-0.053 across 4+ consecutive frames each time —
+// a clean, well-separated signal. Earlier attempts with any of those three
+// constraints enabled crushed real speech down into the 0.000-0.008 range,
+// indistinguishable from silence, regardless of threshold — the processing
+// itself was the problem, not the number.
+const INTERRUPT_VOLUME_THRESHOLD = 0.02;
 const INTERRUPT_FRAMES_REQUIRED = 2;
 
 // Must match app/voice/deepgram_tts.py's SPEAK_WS_URL sample_rate param —
