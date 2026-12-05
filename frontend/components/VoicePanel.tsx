@@ -137,13 +137,15 @@ const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoiceP
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        // echoCancellation disabled on purpose — see INTERRUPT_VOLUME_
-        // THRESHOLD's comment above. Safe without it: mic audio is only
-        // ever forwarded to the server while state !== "speaking" (the
-        // worklet's onmessage guard below), so there's never a moment
-        // where simultaneous agent+mic audio actually reaches STT — the
-        // one scenario AEC would have mattered for here.
-        audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true },
+        // All three disabled, diagnostically — rms stayed near-silent
+        // (0.000-0.008) across every threshold tried so far, *even with
+        // headphones in* (which rules out acoustic leakage as the cause).
+        // noiseSuppression and autoGainControl can themselves flatten real
+        // speech on some mics, same category of problem as echoCancellation
+        // was. Getting the fully raw signal first to see what real speech
+        // actually measures as, rather than guessing another threshold
+        // against processing we haven't ruled out yet.
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
       streamRef.current = stream;
 
