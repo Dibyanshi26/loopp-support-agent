@@ -31,14 +31,15 @@ the README's "Mock data" table).
 - Open the chat UI. Type (as Alice Chen, a Pro customer):
   *"Hi, I'm Alice Chen, alice.chen@example.com, PIN 4821. I'd like a refund for the charge on
   2026-11-25."*
-- While it streams, narrate: "Watch the step chips — verifying identity, checking subscription,
-  searching policies, then executing the refund. Each of those is a real tool call, not a
-  canned response."
+- While it streams, narrate: "Watch the step list appear live in the conversation — verifying
+  identity, checking subscription, searching policies, then executing the refund. Each of those
+  is a real tool call, not a canned response."
 - Point at the citations under the answer: "These link back to the actual policy chunks it
   retrieved — Refund Policy, Eligibility by Tier."
-- Click to expand the **observability drawer** under the message: "This is the real cost and
-  latency for that turn — every LLM call, every tool call, token counts, and dollar cost,
-  computed from live pricing, not estimated."
+- Click **Activity** in the header to open the drawer, switch to the **Trace** tab: "This is the
+  real cost and latency for that turn — every LLM call, every tool call, token counts, and
+  dollar cost, computed from live pricing, not estimated." Switch to **Steps** to show the same
+  turn's tool sequence again, now in the dedicated view.
 
 ## 3:00–4:00 — RAG guardrails: an out-of-scope question
 
@@ -51,9 +52,10 @@ the README's "Mock data" table).
 
 ## 4:00–5:30 — Voice: shared memory + live interruption
 
-- Click the 🎙 Voice toggle. "This is the same session — I already verified as Alice in chat, so
-  watch, I don't need to verify again."
-- Start voice, ask (spoken): *"What's my refund window again?"*
+- Click the **Voice** tab in the header segmented control, then tap the microphone to start the
+  session. "This is the same session — I already verified as Alice in chat, so watch, I don't
+  need to verify again. Chat and voice turns show up in the same conversation thread."
+- Ask (spoken): *"What's my refund window again?"*
 - Let it start answering, then **talk over it mid-sentence**: "...and interrupting it now —"
 - "It stops immediately and listens to the new thing I'm saying, instead of finishing the old
   answer."
@@ -63,7 +65,8 @@ the README's "Mock data" table).
 
 ## 5:30–6:30 — Resilience: the chaos panel
 
-- Point at the chaos panel toggles. "These simulate real failure modes on demand."
+- Open **Activity** again, scroll down and expand **Demo controls**. "These simulate real
+  failure modes on demand."
 - Click **"Simulate LLM timeout"**, ask another question: "Watch — it transparently retries, and
   if needed falls back to a smaller, faster model rather than failing the whole turn."
 - Click **"Simulate tool failure"**, trigger an action: "Same idea for tools — retries once
@@ -85,6 +88,11 @@ the README's "Mock data" table).
 ---
 
 ### Before recording, sanity-check:
+- [ ] **The frontend was just redesigned (new shell, merged chat/voice conversation, new Activity
+      drawer) — do one full live dry run first.** This has not been tested in a real browser yet.
+      Specifically confirm: switching Chat↔Voice keeps history, voice transcript appears in the
+      same thread as chat, Mute actually stops the mic, interruption still works, and the
+      Activity drawer's Steps/Trace tabs and Demo controls accordion all work.
 - [ ] Both servers (or the deployed URL) are up and you've done one full dry run of each scenario
 - [ ] Mic/speaker setup tested — headphones recommended to avoid the agent hearing itself
 - [ ] `customers.json` test data (Alice Chen's email/PIN) is handy to reference
