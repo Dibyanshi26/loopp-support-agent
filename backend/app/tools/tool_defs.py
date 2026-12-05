@@ -118,6 +118,10 @@ def build_tools(session: AgentSession) -> list:
                         contract_status=session.contract_status,
                         charge_date=charge_date,
                         cancelled_on=record.get("cancelled_on"),
+                        # From the customer's own billing record, never from
+                        # what the agent/customer claims — same reason tier
+                        # and contract_status are looked up, not agent-supplied.
+                        amount=record.get("last_charge_amount"),
                     )
                 if action == "change_plan":
                     return actions.change_plan(new_tier)

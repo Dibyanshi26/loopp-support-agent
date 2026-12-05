@@ -8,10 +8,25 @@ def _days_between(d1: str, d2: date) -> int:
 
 REFUND_WINDOW_DAYS = {"pro": 14, "enterprise": 30}
 
+# A support agent auto-approving an arbitrarily large refund is a real risk —
+# this is a hard dollar cap, enforced in code, independent of (and checked
+# after) every other eligibility rule above. Above this, the refund would
+# otherwise be approved, but requires a human to sign off instead.
+REFUND_AUTO_APPROVE_CAP_USD = 500.0
 
-def issue_refund(tier: str, contract_status: str, charge_date: str, cancelled_on: str | None) -> dict:
+
+def issue_refund(
+    tier: str,
+    contract_status: str,
+    charge_date: str,
+    cancelled_on: str | None,
+    amount: float | None = None,
+) -> dict:
     """Policy logic mirroring backend/data/kb/refund-policy.md — enforced in
-    code so the agent can't be talked into an action the policy forbids."""
+    code so the agent can't be talked into an action the policy forbids.
+    `amount` comes from the customer's own billing record (looked up by the
+    caller), never from the agent/customer's own claim, for the same reason
+    tier and contract_status are looked up rather than agent-supplied."""
     today = date.today()
 
     if tier == "free":
@@ -40,27 +55,36 @@ def issue_refund(tier: str, contract_status: str, charge_date: str, cancelled_on
     window = REFUND_WINDOW_DAYS[tier]
 
     if days_since_charge <= window:
+        refund_type, reason = "full", f"Within the {window}-day {tier} refund window."
+    elif tier == "enterprise":
+        refund_type, reason = "prorated", (
+            "Outside the 30-day full-refund window, but Enterprise contracts "
+            "allow a prorated refund for the unused term."
+        )
+    else:
         return {
-            "approved": True,
-            "type": "full",
-            "confirmation_id": f"RFND-{uuid.uuid4().hex[:8].upper()}",
-            "reason": f"Within the {window}-day {tier} refund window.",
+            "approved": False,
+            "reason": f"Outside the {window}-day refund window for the {tier} tier.",
         }
 
-    if tier == "enterprise":
+    # Everything above is a real, confirmed eligibility rule — this check
+    # only runs once the refund would otherwise be approved, so the amount
+    # cap never masks or gets confused with a different rejection reason.
+    if amount is not None and amount > REFUND_AUTO_APPROVE_CAP_USD:
         return {
-            "approved": True,
-            "type": "prorated",
-            "confirmation_id": f"RFND-{uuid.uuid4().hex[:8].upper()}",
+            "approved": False,
+            "escalate": True,
             "reason": (
-                "Outside the 30-day full-refund window, but Enterprise contracts "
-                "allow a prorated refund for the unused term."
+                f"This refund (${amount:,.2f}) would otherwise be approved, but exceeds the "
+                f"${REFUND_AUTO_APPROVE_CAP_USD:,.2f} auto-approval limit and requires manual review."
             ),
         }
 
     return {
-        "approved": False,
-        "reason": f"Outside the {window}-day refund window for the {tier} tier.",
+        "approved": True,
+        "type": refund_type,
+        "confirmation_id": f"RFND-{uuid.uuid4().hex[:8].upper()}",
+        "reason": reason,
     }
 
 
