@@ -5,11 +5,11 @@ export interface Step {
 }
 
 const TOOL_LABELS: Record<string, string> = {
-  verify_identity: "Verify identity",
-  get_subscription: "Check subscription",
-  fetch_tier_docs: "Search policies",
-  execute_action: "Execute action",
-  escalate_to_human: "Escalate to a human",
+  verify_identity: "Verifying you",
+  get_subscription: "Checking plan",
+  fetch_tier_docs: "Searching policies",
+  execute_action: "Taking action",
+  escalate_to_human: "Escalating",
 };
 
 export function toolLabel(name: string): string {
