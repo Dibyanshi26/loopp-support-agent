@@ -10,17 +10,19 @@ export type VoiceState = "idle" | "listening" | "thinking" | "speaking" | "error
 
 // A few consecutive loud frames while the agent is speaking means "the user
 // is actually talking over it", not a single noise spike or a mic blip.
-// Lowered from 0.08 after live testing found real interruptions often
-// weren't crossing that threshold on laptop speakers — getUserMedia's
-// echoCancellation processes the mic signal before it ever reaches our
-// AnalyserNode, and on a laptop (speaker and mic a few inches apart, no
-// headphones) that same echo-cancellation can attenuate genuine near-end
-// speech during simultaneous playback, not just the agent's own echo. If
-// 0.04 still isn't sensitive enough in practice, see the console.debug log
-// in runLevelLoop below for the actual live rms values to retune from real
-// numbers instead of guessing again.
-const INTERRUPT_VOLUME_THRESHOLD = 0.04;
-const INTERRUPT_FRAMES_REQUIRED = 3;
+// First dropped from 0.08 to 0.04 — still not sensitive enough on a live
+// retest (no headphones): the user spoke over the agent and it kept
+// talking. getUserMedia's echoCancellation processes the mic signal before
+// it ever reaches our AnalyserNode, and without headphones it can suppress
+// genuine near-end speech during simultaneous playback almost as much as
+// it suppresses the agent's own echo — so the *actual* level reaching the
+// analyser while talking over the agent may be much lower than normal
+// conversational volume would suggest. Dropped aggressively further rather
+// than guessing a third moderate value blind. If this still isn't enough,
+// check the console.debug log below for the real rms values during an
+// actual attempt — that's real data instead of another guess.
+const INTERRUPT_VOLUME_THRESHOLD = 0.015;
+const INTERRUPT_FRAMES_REQUIRED = 2;
 
 // Must match app/voice/deepgram_tts.py's SPEAK_WS_URL sample_rate param —
 // the main agent response streams as raw PCM16 at this rate (not a
