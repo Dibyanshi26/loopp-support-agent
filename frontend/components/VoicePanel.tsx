@@ -32,6 +32,17 @@ function newId() {
   return Math.random().toString(36).slice(2);
 }
 
+// Diagnostic only — logs event types and timings (no turn_id: the WS
+// protocol's state/filler/agent_text/audio_chunk messages don't carry one,
+// confirmed by reading handler.py). console.log, not .debug, since Chrome
+// hides "Verbose" messages by default (bit us once already on the barge-in
+// rms log). Used to trace the server-state-vs-browser-playback-state gap
+// behind the "old audio keeps playing after interrupt" bug.
+function traceLog(event: string, details: Record<string, unknown> = {}) {
+  const parts = Object.entries(details).map(([k, v]) => `${k}=${v}`);
+  console.log(`[voice-trace] ${event} t=${performance.now().toFixed(0)}ms ${parts.join(" ")}`);
+}
+
 interface VoicePanelProps {
   sessionId: string;
   // The conversation list, interim text, tool-progress steps, and trace are
@@ -222,6 +233,12 @@ const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoiceP
   }) {
     switch (data.type) {
       case "state":
+        traceLog("server state", {
+          value: data.value,
+          nextPlayTime: nextPlayTimeRef.current.toFixed(2),
+          audioCtxTime: audioContextRef.current?.currentTime.toFixed(2) ?? "n/a",
+          scheduledSources: scheduledSourcesRef.current.length,
+        });
         setState(data.value as VoiceState);
         if (data.value !== "speaking") {
           onInterimChange("");
@@ -236,6 +253,7 @@ const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoiceP
         break;
       case "transcript":
         if (data.is_final) {
+          traceLog("transcript final", { text: JSON.stringify(data.text ?? "") });
           onUserFinal(data.text ?? "");
           onInterimChange("");
         } else {
@@ -249,6 +267,7 @@ const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoiceP
         }
         break;
       case "agent_text":
+        traceLog("agent_text", { suppressed: suppressResponseRef.current });
         onFillerChange(null);
         if (!suppressResponseRef.current) {
           onAgentText(data.text ?? "");
@@ -257,6 +276,8 @@ const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoiceP
       case "audio_chunk":
         if (!suppressResponseRef.current) {
           playPCMChunk(data.data ?? "");
+        } else {
+          traceLog("audio_chunk dropped (suppressed)");
         }
         break;
       case "audio_done":
@@ -317,13 +338,27 @@ const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoiceP
     source.connect(audioContext.destination);
 
     const startAt = Math.max(audioContext.currentTime, nextPlayTimeRef.current);
+    const scheduledBehindQueue = nextPlayTimeRef.current > audioContext.currentTime;
     source.start(startAt);
     nextPlayTimeRef.current = startAt + buffer.duration;
     scheduledSourcesRef.current.push(source);
     currentSourceRef.current = source; // kept for compatibility, not used to stop playback anymore
+
+    traceLog("schedule chunk", {
+      startAt: startAt.toFixed(2),
+      audioCtxTime: audioContext.currentTime.toFixed(2),
+      newNextPlayTime: nextPlayTimeRef.current.toFixed(2),
+      behindPriorQueue: scheduledBehindQueue, // true means this chunk is queued after older audio, not starting "now"
+    });
   }
 
   function interrupt() {
+    traceLog("interrupt() fired", {
+      serverState: stateRef.current,
+      scheduledSources: scheduledSourcesRef.current.length,
+      nextPlayTime: nextPlayTimeRef.current.toFixed(2),
+      audioCtxTime: audioContextRef.current?.currentTime.toFixed(2) ?? "n/a",
+    });
     for (const source of scheduledSourcesRef.current) {
       try {
         source.stop();
@@ -356,7 +391,21 @@ const VoicePanel = forwardRef<VoicePanelHandle, VoicePanelProps>(function VoiceP
       const rms = Math.sqrt(sumSquares / data.length);
       setLevel(rms);
 
-      if (stateRef.current === "speaking") {
+      // Gate on whether the browser is *actually* still playing/queuing
+      // audio, not on the server's reported state. The server sends
+      // "listening" the instant it finishes SENDING the last TTS byte, not
+      // when the browser finishes PLAYING it — for a long reply, the
+      // gapless Web Audio queue (nextPlayTimeRef) can trail several seconds
+      // behind that. Gating on `stateRef.current === "speaking"` meant
+      // barge-in detection went dark in that window: old audio kept playing
+      // to the end because interrupt() (the only thing that calls .stop()
+      // on scheduled sources) never got called. Comparing the scheduling
+      // cursor against the audio clock directly reflects what's actually
+      // still queued, regardless of what the server last said.
+      const audioStillPlaying =
+        audioContextRef.current != null && nextPlayTimeRef.current > audioContextRef.current.currentTime;
+
+      if (audioStillPlaying) {
         // Throttled to ~6/sec (every 10th frame at 60fps) — enough
         // resolution to see whether real interrupting speech is actually
         // crossing INTERRUPT_VOLUME_THRESHOLD without flooding the console.

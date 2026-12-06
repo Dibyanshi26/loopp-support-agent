@@ -111,6 +111,11 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
                 elif message.get("text") is not None:
                     data = json.loads(message["text"])
                     if data.get("type") == "interrupt" and current_turn_id:
+                        logger.info(
+                            "voice turn %s | INTERRUPT received at %.3f",
+                            current_turn_id,
+                            time.time(),
+                        )
                         interrupted_turns.add(current_turn_id)
                         await websocket.send_json({"type": "state", "value": "listening"})
                     elif data.get("type") == "text_input" and data.get("text"):
@@ -147,9 +152,17 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
     async def process_turn(transcript: str):
         nonlocal current_turn_id
         turn_id = uuid.uuid4().hex
+        previous_turn_id = current_turn_id
         current_turn_id = turn_id
         trace = start_trace()
         turn_start = time.time()
+        logger.info(
+            "voice turn %s | new turn started at %.3f (previous turn: %s, already interrupted: %s)",
+            turn_id,
+            turn_start,
+            previous_turn_id,
+            previous_turn_id in interrupted_turns if previous_turn_id else "n/a",
+        )
 
         try:
             await _process_turn_body(transcript, turn_id, trace, turn_start)
@@ -160,6 +173,7 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
 
     async def _process_turn_body(transcript: str, turn_id: str, trace: list, turn_start: float):
         logger.info("voice turn %s | USER: %s", turn_id, transcript)
+        logger.info("voice turn %s | state -> thinking at %.3f", turn_id, time.time())
         await websocket.send_json({"type": "transcript", "text": transcript, "is_final": True})
         await websocket.send_json({"type": "state", "value": "thinking"})
         agent_done_event = asyncio.Event()
@@ -230,28 +244,46 @@ async def handle_voice_websocket(websocket: WebSocket) -> None:
         session["messages"].append({"role": "assistant", "content": agent_text})
         logger.info("voice turn %s | AGENT: %s", turn_id, agent_text)
         await websocket.send_json({"type": "agent_text", "text": agent_text})
+        logger.info("voice turn %s | state -> speaking at %.3f", turn_id, time.time())
         await websocket.send_json({"type": "state", "value": "speaking"})
 
         first_chunk_at = None
+        chunk_count = 0
         with span("response_tts_stream") as rec:
             tts_stream = DeepgramTTSStream()
             await tts_stream.connect()
             async for chunk in tts_stream.synthesize(agent_text):
                 if turn_id in interrupted_turns:
+                    logger.info(
+                        "voice turn %s | TTS loop broke on interrupted_turns at %.3f "
+                        "(%d chunks sent before this)",
+                        turn_id,
+                        time.time(),
+                        chunk_count,
+                    )
                     break  # stop requesting/forwarding further audio immediately
                 if first_chunk_at is None:
                     first_chunk_at = time.time()
                     rec["time_to_first_chunk_ms"] = round((first_chunk_at - agent_done_at) * 1000, 1)
+                    logger.info("voice turn %s | first audio_chunk sent at %.3f", turn_id, first_chunk_at)
+                chunk_count += 1
                 await websocket.send_json(
                     {"type": "audio_chunk", "data": base64.b64encode(chunk).decode("ascii")}
                 )
             await tts_stream.close()
         tts_done_at = time.time()
+        logger.info(
+            "voice turn %s | last audio_chunk sent at %.3f (%d chunks total)",
+            turn_id,
+            tts_done_at,
+            chunk_count,
+        )
 
         if turn_id in interrupted_turns:
             return  # interrupted mid-stream — client already stopped playback locally
 
         await websocket.send_json({"type": "audio_done"})
+        logger.info("voice turn %s | state -> listening at %.3f (all audio SENT, not necessarily played)", turn_id, time.time())
         await websocket.send_json({"type": "state", "value": "listening"})
 
         summary = summarize(trace)
